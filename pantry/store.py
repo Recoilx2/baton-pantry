@@ -43,54 +43,6 @@ def is_tracked(item):
     return item.get("qty", 0) == 0 and item.get("min") is not None
 
 
-def use(items, name, qty):
-    """Subtract qty from an item, raising Refusal if there is not enough.
-
-    A remainder within EPSILON of zero (including exceeding stock by at
-    most that) counts as used up: a minimum-free item is forgotten, an
-    item with a minimum is retained as a tracked item at quantity zero.
-    Nothing available (absent or tracked item) always refuses, however
-    small the quantity.
-    """
-    item = items.get(name)
-    available = item["qty"] if item else 0
-    if available == 0 or qty > available + EPSILON:
-        raise Refusal("cannot use %g %s: only %g available" % (qty, name, available))
-    remaining = available - qty
-    if remaining <= EPSILON:
-        if item.get("min") is not None:
-            item["qty"] = 0.0
-        else:
-            del items[name]
-    else:
-        item["qty"] = remaining
-    return item
-
-
-def set_minimum(items, name, qty):
-    """Set an item's minimum, creating a tracked item when absent; zero clears.
-
-    Returns True when the pantry changed. Clearing a tracked item forgets
-    it completely; clearing an absent or minimum-free item changes nothing.
-    """
-    item = items.get(name)
-    if qty > 0:
-        if item is None:
-            item = {"qty": 0.0, "unit": None, "expires": None}
-            items[name] = item
-        item["min"] = qty
-        return True
-    if item is None:
-        return False
-    if is_tracked(item):
-        del items[name]
-        return True
-    if item.get("min") is None:
-        return False
-    del item["min"]
-    return True
-
-
 def below_minimum(items):
     """Items strictly below their minimum, alphabetically: (name, item, needed)."""
     rows = []
@@ -186,6 +138,62 @@ def add(path, name, qty, unit=None, expires=None):
             item.expires = expires
     _save_records(path, items)
     return "added %g %s\n" % (qty, name)
+
+
+def use(path, name, qty):
+    """Subtract qty from an item and return the confirmation line.
+
+    A remainder within EPSILON of zero (including exceeding stock by at
+    most that) counts as used up: a minimum-free item is forgotten, an
+    item with a minimum is retained as a tracked item at quantity zero.
+    Nothing available (absent or tracked item) always refuses, however
+    small the quantity, and nothing is saved.
+    """
+    items = _load_records(path)
+    item = items.get(name)
+    available = item.qty if item else 0
+    if available == 0 or qty > available + EPSILON:
+        raise Refusal("cannot use %g %s: only %g available" % (qty, name, available))
+    remaining = available - qty
+    if remaining <= EPSILON:
+        if item.minimum is not None:
+            item.qty = 0.0
+        else:
+            del items[name]
+    else:
+        item.qty = remaining
+    _save_records(path, items)
+    return "used %g %s\n" % (qty, name)
+
+
+def set_minimum(path, name, qty):
+    """Set an item's minimum, creating a tracked item when absent; zero clears.
+
+    Clearing a tracked item forgets it completely; clearing an absent or
+    minimum-free item changes nothing and saves nothing, though the
+    no-op announcement is returned in every clearing case.
+    """
+    items = _load_records(path)
+    item = items.get(name)
+    if qty > 0:
+        if item is None:
+            item = _Item(qty=0.0)
+            items[name] = item
+        item.minimum = qty
+        _save_records(path, items)
+        return "minimum %g %s\n" % (qty, name)
+    cleared = "minimum cleared for %s\n" % name
+    if item is None:
+        return cleared
+    if _is_tracked(item):
+        del items[name]
+        _save_records(path, items)
+        return cleared
+    if item.minimum is None:
+        return cleared
+    item.minimum = None
+    _save_records(path, items)
+    return cleared
 
 
 def list_view(path, today, as_json=False):

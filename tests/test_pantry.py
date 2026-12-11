@@ -50,6 +50,30 @@ class PantryTest(unittest.TestCase):
         self.assertEqual(saved["rice"]["qty"], 3.0)
         self.assertEqual(saved["rice"]["unit"], "kg")
 
+    def test_use_task_refusal_leaves_file_untouched(self):
+        store.add(self.path, "rice", 2, "kg")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        with self.assertRaises(store.Refusal) as caught:
+            store.use(self.path, "rice", 5)
+        self.assertEqual(str(caught.exception), "cannot use 5 rice: only 2 available")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_set_minimum_task_noop_clear_saves_nothing(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write('{"rice": {"qty": 2.0, "unit": "kg", "expires": null}}')
+        self.assertEqual(
+            store.set_minimum(self.path, "rice", 0), "minimum cleared for rice\n"
+        )
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(
+                f.read(), '{"rice": {"qty": 2.0, "unit": "kg", "expires": null}}'
+            )
+        self.assertEqual(
+            store.set_minimum(self.path, "ghost", 0), "minimum cleared for ghost\n"
+        )
+
     def test_today_override(self):
         with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-03-04"}):
             self.assertEqual(store.today().isoformat(), "2026-03-04")
