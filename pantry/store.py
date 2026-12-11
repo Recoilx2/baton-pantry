@@ -48,10 +48,12 @@ def use(items, name, qty):
     A remainder within EPSILON of zero (including exceeding stock by at
     most that) counts as used up: a minimum-free item is forgotten, an
     item with a minimum is retained as a tracked item at quantity zero.
+    Nothing available (absent or tracked item) always refuses, however
+    small the quantity.
     """
     item = items.get(name)
     available = item["qty"] if item else 0
-    if qty > available + EPSILON:
+    if available == 0 or qty > available + EPSILON:
         raise Refusal("cannot use %g %s: only %g available" % (qty, name, available))
     remaining = available - qty
     if remaining <= EPSILON:
