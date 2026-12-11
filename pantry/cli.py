@@ -1,4 +1,4 @@
-"""Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], use NAME QTY, min NAME QTY, list."""
+"""Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], use NAME QTY, min NAME QTY, shopping, list."""
 import argparse
 import datetime
 import sys
@@ -49,6 +49,7 @@ def build_parser():
     min_parser = sub.add_parser("min", help="set an item's minimum")
     min_parser.add_argument("name")
     min_parser.add_argument("qty", type=non_negative)
+    sub.add_parser("shopping", help="list items below their minimum")
     sub.add_parser("list", help="list what is in the pantry")
     return parser
 
@@ -74,6 +75,25 @@ def cmd_min(args, items, out):
     return changed
 
 
+def cmd_shopping(args, items, out):
+    rows = store.below_minimum(items)
+    if not rows:
+        out.write("Nothing to buy.\n")
+    for name, item, needed in rows:
+        unit = " " + item["unit"] if item.get("unit") else ""
+        line = "%s  %g%s  min %g%s  need %g%s" % (
+            name,
+            item["qty"],
+            unit,
+            item["min"],
+            unit,
+            needed,
+            unit,
+        )
+        out.write(line + "\n")
+    return False
+
+
 def cmd_list(args, items, out):
     shown = [name for name in sorted(items) if not store.is_tracked(items[name])]
     if not shown:
@@ -92,7 +112,13 @@ def cmd_list(args, items, out):
     return False
 
 
-COMMANDS = {"add": cmd_add, "use": cmd_use, "min": cmd_min, "list": cmd_list}
+COMMANDS = {
+    "add": cmd_add,
+    "use": cmd_use,
+    "min": cmd_min,
+    "shopping": cmd_shopping,
+    "list": cmd_list,
+}
 
 
 def main(argv=None, out=None):

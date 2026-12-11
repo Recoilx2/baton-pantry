@@ -88,6 +88,20 @@ def set_minimum(items, name, qty):
     return True
 
 
+def below_minimum(items):
+    """Items strictly below their minimum, alphabetically: (name, item, needed)."""
+    rows = []
+    for name in sorted(items):
+        item = items[name]
+        minimum = item.get("min")
+        if minimum is None:
+            continue
+        qty = item.get("qty", 0)
+        if qty < minimum:
+            rows.append((name, item, minimum - qty))
+    return rows
+
+
 def add(items, name, qty, unit=None, expires=None):
     """Add qty of an item. An existing item keeps its unit and date unless new ones are given.
 

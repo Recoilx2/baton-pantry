@@ -184,6 +184,72 @@ class PantryTest(unittest.TestCase):
         self.assertNotIn("kg", listed)
         self.assertNotIn("expires", listed)
 
+    def test_shopping_lists_below_minimum_alphabetically_with_amounts_needed(self):
+        self.run_cli("add", "milk", "1")
+        self.run_cli("min", "milk", "2")
+        self.run_cli("add", "beans", "2.5", "--unit", "kg")
+        self.run_cli("min", "beans", "5.25")
+        self.run_cli("add", "rice", "3", "--unit", "kg")
+        self.run_cli("add", "pasta", "4", "--unit", "kg")
+        self.run_cli("min", "pasta", "4")
+        code, text = self.run_cli("shopping")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            text.splitlines(),
+            [
+                "beans  2.5 kg  min 5.25 kg  need 2.75 kg",
+                "milk  1  min 2  need 1",
+            ],
+        )
+
+    def test_shopping_empty_prints_nothing_to_buy(self):
+        self.assertEqual(self.run_cli("shopping"), (0, "Nothing to buy.\n"))
+        self.run_cli("add", "rice", "2")
+        self.assertEqual(self.run_cli("shopping"), (0, "Nothing to buy.\n"))
+
+    def test_shopping_includes_tracked_created_by_min_on_absent(self):
+        self.run_cli("min", "pasta", "3")
+        code, text = self.run_cli("shopping")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "pasta  0  min 3  need 3\n")
+
+    def test_shopping_includes_used_up_item_with_minimum(self):
+        self.run_cli("add", "rice", "1", "--unit", "kg")
+        self.run_cli("min", "rice", "2")
+        self.run_cli("use", "rice", "1")
+        code, text = self.run_cli("shopping")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "rice  0 kg  min 2 kg  need 2 kg\n")
+
+    def test_min_zero_removes_present_from_shopping_and_forgets_tracked(self):
+        self.run_cli("add", "beans", "1", "--unit", "kg")
+        self.run_cli("min", "beans", "2")
+        self.assertIn("beans", self.run_cli("shopping")[1])
+        self.run_cli("min", "beans", "0")
+        self.assertEqual(self.run_cli("shopping"), (0, "Nothing to buy.\n"))
+        self.run_cli("min", "pasta", "3")
+        self.assertIn("pasta", self.run_cli("shopping")[1])
+        self.run_cli("min", "pasta", "0")
+        self.assertEqual(self.run_cli("shopping"), (0, "Nothing to buy.\n"))
+
+    def test_readding_tracked_item_keeps_minimum_with_fresh_unit_and_expiry(self):
+        self.run_cli("add", "rice", "1", "--unit", "kg", "--expires", "2027-01-01")
+        self.run_cli("min", "rice", "5")
+        self.run_cli("use", "rice", "1")
+        self.run_cli("add", "rice", "2", "--unit", "g")
+        listed = self.run_cli("list")[1]
+        self.assertIn("rice  2 g", listed)
+        self.assertNotIn("expires", listed)
+        self.assertEqual(self.run_cli("shopping"), (0, "rice  2 g  min 5 g  need 3 g\n"))
+
+    def test_readding_present_item_preserves_minimum(self):
+        self.run_cli("add", "beans", "1", "--unit", "kg")
+        self.run_cli("min", "beans", "4")
+        self.run_cli("add", "beans", "1")
+        self.assertEqual(
+            self.run_cli("shopping"), (0, "beans  2 kg  min 4 kg  need 2 kg\n")
+        )
+
     def test_add_rejects_bad_quantity_and_date(self):
         for argv in (["add", "rice", "0"], ["add", "rice", "x"], ["add", "rice", "1", "--expires", "soon"]):
             with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
