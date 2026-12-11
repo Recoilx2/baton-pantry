@@ -1,7 +1,6 @@
 """Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], use NAME QTY, min NAME QTY, shopping, expiring --days N, list."""
 import argparse
 import datetime
-import json
 import math
 import sys
 
@@ -78,85 +77,6 @@ def build_parser():
     return parser
 
 
-def write_json(rows, out):
-    out.write(json.dumps(rows) + "\n")
-    return False
-
-
-def cmd_shopping(args, items, out):
-    rows = store.below_minimum(items)
-    if args.json:
-        return write_json(
-            [
-                {
-                    "name": name,
-                    "qty": item["qty"],
-                    "unit": item.get("unit"),
-                    "min": item["min"],
-                    "needed": needed,
-                }
-                for name, item, needed in rows
-            ],
-            out,
-        )
-    if not rows:
-        out.write("Nothing to buy.\n")
-    for name, item, needed in rows:
-        unit = " " + item["unit"] if item.get("unit") else ""
-        line = "%s  %g%s  min %g%s  need %g%s" % (
-            name,
-            item["qty"],
-            unit,
-            item["min"],
-            unit,
-            needed,
-            unit,
-        )
-        out.write(line + "\n")
-    return False
-
-
-def list_line(name, item, today):
-    line = "%s  %g" % (name, item["qty"])
-    if item["unit"]:
-        line += " " + item["unit"]
-    if item["expires"]:
-        line += "  expires " + item["expires"]
-        if item["expires"] < today:
-            line += " (expired)"
-    return line
-
-
-def cmd_expiring(args, items, out):
-    rows = store.expiring(items, args.days)
-    if args.json:
-        return write_json(
-            [
-                {
-                    "name": name,
-                    "qty": item["qty"],
-                    "unit": item.get("unit"),
-                    "expires": item["expires"],
-                    "days_left": days_left,
-                }
-                for name, item, days_left in rows
-            ],
-            out,
-        )
-    if not rows:
-        out.write("Nothing expiring.\n")
-    today = store.today().isoformat()
-    for name, item, _days_left in rows:
-        out.write(list_line(name, item, today) + "\n")
-    return False
-
-
-COMMANDS = {
-    "shopping": cmd_shopping,
-    "expiring": cmd_expiring,
-}
-
-
 def main(argv=None, out=None):
     out = out or sys.stdout
     args = build_parser().parse_args(argv)
@@ -167,6 +87,12 @@ def main(argv=None, out=None):
     if args.command == "list":
         out.write(store.list_view(path, store.today(), args.json))
         return 0
+    if args.command == "shopping":
+        out.write(store.shopping(path, args.json))
+        return 0
+    if args.command == "expiring":
+        out.write(store.expiring(path, store.today(), args.days, args.json))
+        return 0
     try:
         if args.command == "use":
             out.write(store.use(path, args.name, args.qty))
@@ -174,13 +100,9 @@ def main(argv=None, out=None):
         if args.command == "min":
             out.write(store.set_minimum(path, args.name, args.qty))
             return 0
-        items = store.load(path)
-        changed = COMMANDS[args.command](args, items, out)
     except store.Refusal as refused:
         sys.stderr.write(str(refused) + "\n")
         return 2
-    if changed:
-        store.save(path, items)
     return 0
 
 
