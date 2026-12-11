@@ -20,13 +20,23 @@ class PantryTest(unittest.TestCase):
         code = cli.main(["--file", self.path] + list(argv), out)
         return code, out.getvalue()
 
-    def test_load_missing_file_is_empty(self):
-        self.assertEqual(store.load(self.path), {})
+    def test_missing_file_reads_empty_through_list_task(self):
+        self.assertEqual(
+            store.list_view(self.path, datetime.date(2026, 3, 10)),
+            "The pantry is empty.\n",
+        )
 
-    def test_save_then_load(self):
-        items = {"rice": {"qty": 2.5, "unit": "kg", "expires": None}}
-        store.save(self.path, items)
-        self.assertEqual(store.load(self.path), items)
+    def test_add_then_list_round_trip_with_file_bytes(self):
+        self.assertEqual(store.add(self.path, "rice", 2.5, "kg"), "added 2.5 rice\n")
+        self.assertEqual(
+            store.list_view(self.path, datetime.date(2026, 3, 10)), "rice  2.5 kg\n"
+        )
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(
+                f.read(),
+                '{\n  "rice": {\n    "expires": null,\n    "qty": 2.5,\n'
+                '    "unit": "kg"\n  }\n}',
+            )
 
     def test_add_new_item(self):
         text = store.add(self.path, "rice", 2, "kg", datetime.date(2027, 1, 1))
