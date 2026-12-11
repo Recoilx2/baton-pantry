@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -307,6 +308,88 @@ class PantryTest(unittest.TestCase):
             self.assertEqual(self.run_cli("expiring", "--days", "7"), (0, "Nothing expiring.\n"))
             self.run_cli("add", "salt", "1")
             self.assertEqual(self.run_cli("expiring", "--days", "7"), (0, "Nothing expiring.\n"))
+
+    def test_list_json_shape_nulls_order_and_empty(self):
+        code, text = self.run_cli("list", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(text), [])
+        self.run_cli("add", "salt", "1")
+        self.run_cli("add", "rice", "2", "--unit", "kg", "--expires", "2027-01-01")
+        self.run_cli("min", "rice", "5")
+        self.run_cli("min", "pasta", "3")
+        code, text = self.run_cli("list", "--json")
+        self.assertEqual(code, 0)
+        rows = json.loads(text)
+        self.assertEqual(
+            rows,
+            [
+                {"name": "rice", "qty": 2.0, "unit": "kg", "expires": "2027-01-01", "min": 5.0},
+                {"name": "salt", "qty": 1.0, "unit": None, "expires": None, "min": None},
+            ],
+        )
+        self.assertEqual(list(rows[0].keys()), ["name", "qty", "unit", "expires", "min"])
+
+    def test_shopping_json_shape_order_and_empty(self):
+        code, text = self.run_cli("shopping", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(text), [])
+        self.run_cli("add", "milk", "1")
+        self.run_cli("min", "milk", "2")
+        self.run_cli("add", "beans", "2.5", "--unit", "kg")
+        self.run_cli("min", "beans", "5.25")
+        self.run_cli("add", "pasta", "4", "--unit", "kg")
+        self.run_cli("min", "pasta", "4")
+        code, text = self.run_cli("shopping", "--json")
+        self.assertEqual(code, 0)
+        rows = json.loads(text)
+        self.assertEqual(
+            rows,
+            [
+                {"name": "beans", "qty": 2.5, "unit": "kg", "min": 5.25, "needed": 2.75},
+                {"name": "milk", "qty": 1.0, "unit": None, "min": 2.0, "needed": 1.0},
+            ],
+        )
+        self.assertEqual(list(rows[0].keys()), ["name", "qty", "unit", "min", "needed"])
+
+    def test_expiring_json_shape_days_left_and_empty(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-03-10"}):
+            code, text = self.run_cli("expiring", "--days", "7", "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(text), [])
+            self.run_cli("add", "milk", "1", "--unit", "l", "--expires", "2026-03-12")
+            self.run_cli("add", "beans", "1", "--expires", "2026-03-10")
+            self.run_cli("add", "old", "1", "--expires", "2026-03-09")
+            self.run_cli("add", "salt", "1")
+            code, text = self.run_cli("expiring", "--days", "7", "--json")
+        self.assertEqual(code, 0)
+        rows = json.loads(text)
+        self.assertEqual(
+            rows,
+            [
+                {"name": "beans", "qty": 1.0, "unit": None, "expires": "2026-03-10", "days_left": 0},
+                {"name": "milk", "qty": 1.0, "unit": "l", "expires": "2026-03-12", "days_left": 2},
+            ],
+        )
+        self.assertEqual(
+            list(rows[0].keys()), ["name", "qty", "unit", "expires", "days_left"]
+        )
+        for row in rows:
+            self.assertIsInstance(row["days_left"], int)
+
+    def test_json_only_on_list_shopping_expiring_and_human_unchanged(self):
+        for argv in (
+            ["--json", "list"],
+            ["add", "rice", "1", "--json"],
+            ["use", "rice", "1", "--json"],
+            ["min", "rice", "1", "--json"],
+        ):
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli(*argv)
+            self.assertEqual(caught.exception.code, 2)
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        self.assertEqual(self.run_cli("list")[1], "rice  2 kg\n")
+        self.assertEqual(self.run_cli("list", "--json")[1].strip().startswith("["), True)
+        self.assertEqual(self.run_cli("list")[1], "rice  2 kg\n")
 
     def test_add_rejects_bad_quantity_and_date(self):
         for argv in (["add", "rice", "0"], ["add", "rice", "x"], ["add", "rice", "1", "--expires", "soon"]):
