@@ -41,6 +41,8 @@ def non_negative(text):
 
 
 def whole_days(text):
+    if "_" in text:
+        raise argparse.ArgumentTypeError("must be a whole number of days: %s" % text)
     try:
         value = int(text)
     except ValueError:
