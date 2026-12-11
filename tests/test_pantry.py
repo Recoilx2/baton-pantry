@@ -102,6 +102,66 @@ class PantryTest(unittest.TestCase):
         self.assertEqual(self.run_cli("use", "rice", "0.2")[0], 0)
         self.assertIn("empty", self.run_cli("list")[1])
 
+    def test_use_absent_item_dust_quantity_refused(self):
+        self.run_cli("add", "rice", "1", "--unit", "kg")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        code, text, err = self.run_cli_err("use", "ghost", "0.0000000001")
+        self.assertEqual(code, 2)
+        self.assertEqual(text, "")
+        self.assertEqual(err, "cannot use 1e-10 ghost: only 0 available\n")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertIn("rice  1 kg", self.run_cli("list")[1])
+
+    def test_use_tracked_item_dust_quantity_refused(self):
+        self.run_cli("min", "pasta", "3")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        code, text, err = self.run_cli_err("use", "pasta", "0.0000000001")
+        self.assertEqual(code, 2)
+        self.assertEqual(text, "")
+        self.assertEqual(err, "cannot use 1e-10 pasta: only 0 available\n")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(
+            self.run_cli("shopping"), (0, "pasta  0  min 3  need 3\n")
+        )
+
+    def test_use_rejects_nonfinite_quantities(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        for bad in ("nan", "inf", "-inf"):
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli("use", "rice", bad)
+            self.assertEqual(caught.exception.code, 2)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertIn("rice  2 kg", self.run_cli("list")[1])
+        json_text = self.run_cli("list", "--json")[1]
+        self.assertNotIn("NaN", json_text)
+        self.assertNotIn("Infinity", json_text)
+        self.assertEqual(json.loads(json_text)[0]["qty"], 2.0)
+
+    def test_min_rejects_nonfinite_quantities(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        self.run_cli("min", "rice", "5")
+        self.run_cli("min", "pasta", "3")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        for bad in ("nan", "inf", "-inf"):
+            for name in ("rice", "pasta"):
+                with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                    self.run_cli("min", name, bad)
+                self.assertEqual(caught.exception.code, 2)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(
+            self.run_cli("shopping")[1],
+            "pasta  0  min 3  need 3\nrice  2 kg  min 5 kg  need 3 kg\n",
+        )
+
     def test_use_rejects_zero_negative_and_nonnumeric(self):
         self.run_cli("add", "rice", "2")
         for bad in ("0", "-1", "x"):
@@ -120,8 +180,6 @@ class PantryTest(unittest.TestCase):
         self.assertNotIn("expires", listed)
 
     def test_file_without_minimum_loads_minimum_free(self):
-        import json
-
         with open(self.path, "w", encoding="utf-8") as f:
             json.dump({"rice": {"qty": 2, "unit": "kg", "expires": None}}, f)
         self.assertIn("rice  2 kg", self.run_cli("list")[1])
