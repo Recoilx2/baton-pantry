@@ -354,6 +354,7 @@ class PantryTest(unittest.TestCase):
             ["expiring"],
             ["expiring", "--days", "-1"],
             ["expiring", "--days", "1.5"],
+            ["expiring", "--days", "1_0"],
             ["expiring", "--days", "x"],
         ):
             with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
