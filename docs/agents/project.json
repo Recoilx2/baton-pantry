@@ -41,11 +41,11 @@
     },
     "implementer": {
       "harness": "OpenCode",
-      "model": "openrouter/google/gemma-4-31b-it:free",
+      "model": "openrouter/meta/muse-ember-1.1:free",
       "effort": "default",
       "model_args": [
         "--model",
-        "openrouter/google/gemma-4-31b-it:free"
+        "openrouter/meta/muse-ember-1.1:free"
       ],
       "agent_file": ".opencode/agents/implementer.md"
     },
