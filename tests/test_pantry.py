@@ -64,6 +64,69 @@ class PantryTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2025-12-31"}):
             self.assertNotIn("(expired)", self.run_cli("list")[1])
 
+    def run_cli_err(self, *argv):
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            code, text = self.run_cli(*argv)
+        return code, text, err.getvalue()
+
+    def test_use_subtracts_and_prints(self):
+        self.run_cli("add", "rice", "2.5", "--unit", "kg", "--expires", "2027-01-01")
+        code, text = self.run_cli("use", "rice", "1.5")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "used 1.5 rice\n")
+        listed = self.run_cli("list")[1]
+        self.assertIn("rice  1 kg", listed)
+        self.assertIn("expires 2027-01-01", listed)
+
+    def test_use_more_than_available_refused(self):
+        self.run_cli("add", "rice", "1")
+        code, text, err = self.run_cli_err("use", "rice", "5")
+        self.assertEqual(code, 2)
+        self.assertEqual(text, "")
+        for expected in ("rice", "5", "1"):
+            self.assertIn(expected, err)
+        self.assertIn("rice  1", self.run_cli("list")[1])
+
+    def test_use_absent_item_refused(self):
+        code, text, err = self.run_cli_err("use", "ghost", "2")
+        self.assertEqual(code, 2)
+        self.assertEqual(text, "")
+        for expected in ("ghost", "2", "0"):
+            self.assertIn(expected, err)
+
+    def test_use_dust_counts_as_used_up(self):
+        self.run_cli("add", "rice", "0.3")
+        self.assertEqual(self.run_cli("use", "rice", "0.1")[0], 0)
+        self.assertEqual(self.run_cli("use", "rice", "0.2")[0], 0)
+        self.assertIn("empty", self.run_cli("list")[1])
+
+    def test_use_rejects_zero_negative_and_nonnumeric(self):
+        self.run_cli("add", "rice", "2")
+        for bad in ("0", "-1", "x"):
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli("use", "rice", bad)
+            self.assertEqual(caught.exception.code, 2)
+        self.assertIn("rice  2", self.run_cli("list")[1])
+
+    def test_used_up_without_minimum_forgotten_and_readd_fresh(self):
+        self.run_cli("add", "rice", "1", "--unit", "kg", "--expires", "2027-01-01")
+        self.run_cli("use", "rice", "1")
+        self.run_cli("add", "rice", "3")
+        listed = self.run_cli("list")[1]
+        self.assertIn("rice  3", listed)
+        self.assertNotIn("kg", listed)
+        self.assertNotIn("expires", listed)
+
+    def test_file_without_minimum_loads_minimum_free(self):
+        import json
+
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"rice": {"qty": 2, "unit": "kg", "expires": None}}, f)
+        self.assertIn("rice  2 kg", self.run_cli("list")[1])
+        self.assertEqual(self.run_cli("use", "rice", "2")[0], 0)
+        self.assertIn("empty", self.run_cli("list")[1])
+
     def test_add_rejects_bad_quantity_and_date(self):
         for argv in (["add", "rice", "0"], ["add", "rice", "x"], ["add", "rice", "1", "--expires", "soon"]):
             with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):

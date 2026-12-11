@@ -1,4 +1,4 @@
-"""Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], pantry list."""
+"""Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], use NAME QTY, list."""
 import argparse
 import datetime
 import sys
@@ -33,6 +33,9 @@ def build_parser():
     add.add_argument("qty", type=positive)
     add.add_argument("--unit")
     add.add_argument("--expires", type=date_arg, metavar="YYYY-MM-DD")
+    use = sub.add_parser("use", help="use stock of an item")
+    use.add_argument("name")
+    use.add_argument("qty", type=positive)
     sub.add_parser("list", help="list what is in the pantry")
     return parser
 
@@ -43,11 +46,18 @@ def cmd_add(args, items, out):
     return True
 
 
+def cmd_use(args, items, out):
+    store.use(items, args.name, args.qty)
+    out.write("used %g %s\n" % (args.qty, args.name))
+    return True
+
+
 def cmd_list(args, items, out):
-    if not items:
+    shown = [name for name in sorted(items) if not store.is_tracked(items[name])]
+    if not shown:
         out.write("The pantry is empty.\n")
     today = store.today().isoformat()
-    for name in sorted(items):
+    for name in shown:
         item = items[name]
         line = "%s  %g" % (name, item["qty"])
         if item["unit"]:
@@ -60,7 +70,7 @@ def cmd_list(args, items, out):
     return False
 
 
-COMMANDS = {"add": cmd_add, "list": cmd_list}
+COMMANDS = {"add": cmd_add, "use": cmd_use, "list": cmd_list}
 
 
 def main(argv=None, out=None):
@@ -68,7 +78,12 @@ def main(argv=None, out=None):
     args = build_parser().parse_args(argv)
     path = args.file or store.default_path()
     items = store.load(path)
-    if COMMANDS[args.command](args, items, out):
+    try:
+        changed = COMMANDS[args.command](args, items, out)
+    except store.Refusal as refused:
+        sys.stderr.write(str(refused) + "\n")
+        return 2
+    if changed:
         store.save(path, items)
     return 0
 
