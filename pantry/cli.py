@@ -1,6 +1,7 @@
 """Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], use NAME QTY, min NAME QTY, shopping, expiring --days N, list."""
 import argparse
 import datetime
+import json
 import sys
 
 from pantry import store
@@ -59,10 +60,13 @@ def build_parser():
     min_parser = sub.add_parser("min", help="set an item's minimum")
     min_parser.add_argument("name")
     min_parser.add_argument("qty", type=non_negative)
-    sub.add_parser("shopping", help="list items below their minimum")
+    shopping = sub.add_parser("shopping", help="list items below their minimum")
+    shopping.add_argument("--json", action="store_true", help="print a JSON array")
     expiring = sub.add_parser("expiring", help="list items expiring soon")
     expiring.add_argument("--days", required=True, type=whole_days, metavar="N")
-    sub.add_parser("list", help="list what is in the pantry")
+    expiring.add_argument("--json", action="store_true", help="print a JSON array")
+    list_parser = sub.add_parser("list", help="list what is in the pantry")
+    list_parser.add_argument("--json", action="store_true", help="print a JSON array")
     return parser
 
 
@@ -87,8 +91,27 @@ def cmd_min(args, items, out):
     return changed
 
 
+def write_json(rows, out):
+    out.write(json.dumps(rows) + "\n")
+    return False
+
+
 def cmd_shopping(args, items, out):
     rows = store.below_minimum(items)
+    if args.json:
+        return write_json(
+            [
+                {
+                    "name": name,
+                    "qty": item["qty"],
+                    "unit": item.get("unit"),
+                    "min": item["min"],
+                    "needed": needed,
+                }
+                for name, item, needed in rows
+            ],
+            out,
+        )
     if not rows:
         out.write("Nothing to buy.\n")
     for name, item, needed in rows:
@@ -119,6 +142,20 @@ def list_line(name, item, today):
 
 def cmd_expiring(args, items, out):
     rows = store.expiring(items, args.days)
+    if args.json:
+        return write_json(
+            [
+                {
+                    "name": name,
+                    "qty": item["qty"],
+                    "unit": item.get("unit"),
+                    "expires": item["expires"],
+                    "days_left": days_left,
+                }
+                for name, item, days_left in rows
+            ],
+            out,
+        )
     if not rows:
         out.write("Nothing expiring.\n")
     today = store.today().isoformat()
@@ -129,6 +166,20 @@ def cmd_expiring(args, items, out):
 
 def cmd_list(args, items, out):
     shown = [name for name in sorted(items) if not store.is_tracked(items[name])]
+    if args.json:
+        return write_json(
+            [
+                {
+                    "name": name,
+                    "qty": items[name]["qty"],
+                    "unit": items[name].get("unit"),
+                    "expires": items[name].get("expires"),
+                    "min": items[name].get("min"),
+                }
+                for name in shown
+            ],
+            out,
+        )
     if not shown:
         out.write("The pantry is empty.\n")
     today = store.today().isoformat()
