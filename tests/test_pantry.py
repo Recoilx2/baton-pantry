@@ -456,6 +456,64 @@ class PantryTest(unittest.TestCase):
                 self.run_cli(*argv)
             self.assertEqual(caught.exception.code, 2)
 
+    def test_add_rejects_underscore_quantity(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        for argv in (["add", "milk", "1_0"], ["add", "rice", "1_0"]):
+            out = io.StringIO()
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                cli.main(["--file", self.path] + argv, out)
+            self.assertEqual(caught.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        listed = self.run_cli("list")[1]
+        self.assertIn("rice  2 kg", listed)
+        self.assertNotIn("milk", listed)
+
+    def test_use_rejects_underscore_quantity(self):
+        self.run_cli("add", "milk", "20")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        out = io.StringIO()
+        with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+            cli.main(["--file", self.path, "use", "milk", "1_0"], out)
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(out.getvalue(), "")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertIn("milk  20", self.run_cli("list")[1])
+
+    def test_min_rejects_underscore_quantity(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        self.run_cli("min", "rice", "5")
+        self.run_cli("min", "pasta", "3")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        for argv in (["min", "rice", "1_0"], ["min", "pasta", "1_0"], ["min", "beans", "1_0"]):
+            out = io.StringIO()
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                cli.main(["--file", self.path] + argv, out)
+            self.assertEqual(caught.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(
+            self.run_cli("shopping"),
+            (0, "pasta  0  min 3  need 3\nrice  2 kg  min 5 kg  need 3 kg\n"),
+        )
+        self.assertIn("rice  2 kg", self.run_cli("list")[1])
+
+    def test_scientific_quantity_forms_still_accepted(self):
+        code, text = self.run_cli("add", "rice", "1e2")
+        self.assertEqual((code, text), (0, "added 100 rice\n"))
+        code, text = self.run_cli("use", "rice", "1e1")
+        self.assertEqual((code, text), (0, "used 10 rice\n"))
+        code, text = self.run_cli("min", "rice", "1e1")
+        self.assertEqual((code, text), (0, "minimum 10 rice\n"))
+        self.assertIn("rice  90", self.run_cli("list")[1])
+
 
 if __name__ == "__main__":
     unittest.main()

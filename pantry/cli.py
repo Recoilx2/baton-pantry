@@ -17,6 +17,8 @@ def date_arg(text):
 
 
 def _finite_number(text):
+    if "_" in text:
+        raise argparse.ArgumentTypeError("not a number: %s" % text)
     try:
         value = float(text)
     except ValueError:
