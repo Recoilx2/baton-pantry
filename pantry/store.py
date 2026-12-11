@@ -43,38 +43,6 @@ def is_tracked(item):
     return item.get("qty", 0) == 0 and item.get("min") is not None
 
 
-def below_minimum(items):
-    """Items strictly below their minimum, alphabetically: (name, item, needed)."""
-    rows = []
-    for name in sorted(items):
-        item = items[name]
-        minimum = item.get("min")
-        if minimum is None:
-            continue
-        qty = item.get("qty", 0)
-        if qty < minimum:
-            rows.append((name, item, minimum - qty))
-    return rows
-
-
-def expiring(items, days):
-    """Items expiring today through today+days, soonest first.
-
-    Returns (name, item, days_left) sorted by expiry then name. Tracked
-    and dateless items never appear.
-    """
-    start = today()
-    rows = []
-    for name, item in items.items():
-        if is_tracked(item) or not item.get("expires"):
-            continue
-        days_left = (datetime.date.fromisoformat(item["expires"]) - start).days
-        if 0 <= days_left <= days:
-            rows.append((name, item, days_left))
-    rows.sort(key=lambda row: (row[1]["expires"], row[0]))
-    return rows
-
-
 @dataclasses.dataclass
 class _Item:
     qty: float
@@ -194,6 +162,95 @@ def set_minimum(path, name, qty):
     item.minimum = None
     _save_records(path, items)
     return cleared
+
+
+def shopping(path, as_json=False):
+    """Return the finished shopping text for items below their minimum.
+
+    Tracked items are included when below their minimum; needed is the
+    minimum minus the current quantity. A read: never saves.
+    """
+    items = _load_records(path)
+    rows = []
+    for name in sorted(items):
+        item = items[name]
+        if item.minimum is None:
+            continue
+        if item.qty < item.minimum:
+            rows.append((name, item, item.minimum - item.qty))
+    if as_json:
+        return (
+            json.dumps(
+                [
+                    {
+                        "name": name,
+                        "qty": item.qty,
+                        "unit": item.unit,
+                        "min": item.minimum,
+                        "needed": needed,
+                    }
+                    for name, item, needed in rows
+                ]
+            )
+            + "\n"
+        )
+    if not rows:
+        return "Nothing to buy.\n"
+    lines = []
+    for name, item, needed in rows:
+        unit = " " + item.unit if item.unit else ""
+        lines.append(
+            "%s  %g%s  min %g%s  need %g%s\n"
+            % (name, item.qty, unit, item.minimum, unit, needed, unit)
+        )
+    return "".join(lines)
+
+
+def expiring(path, today, days, as_json=False):
+    """Return the finished expiring text for today through today+days.
+
+    Soonest first, with days_left (whole days from today to expiry)
+    judged once against the supplied today. Tracked and dateless
+    items never appear. A read: never saves.
+    """
+    items = _load_records(path)
+    rows = []
+    for name, item in items.items():
+        if _is_tracked(item) or item.expires is None:
+            continue
+        days_left = (item.expires - today).days
+        if 0 <= days_left <= days:
+            rows.append((name, item, days_left))
+    rows.sort(key=lambda row: (row[1].expires, row[0]))
+    if as_json:
+        return (
+            json.dumps(
+                [
+                    {
+                        "name": name,
+                        "qty": item.qty,
+                        "unit": item.unit,
+                        "expires": item.expires.isoformat(),
+                        "days_left": days_left,
+                    }
+                    for name, item, days_left in rows
+                ]
+            )
+            + "\n"
+        )
+    if not rows:
+        return "Nothing expiring.\n"
+    lines = []
+    for name, item, _days_left in rows:
+        line = "%s  %g" % (name, item.qty)
+        if item.unit:
+            line += " " + item.unit
+        if item.expires:
+            line += "  expires " + item.expires.isoformat()
+            if item.expires < today:
+                line += " (expired)"
+        lines.append(line + "\n")
+    return "".join(lines)
 
 
 def list_view(path, today, as_json=False):

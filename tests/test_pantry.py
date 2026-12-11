@@ -74,6 +74,69 @@ class PantryTest(unittest.TestCase):
             store.set_minimum(self.path, "ghost", 0), "minimum cleared for ghost\n"
         )
 
+    def test_shopping_task_renders_below_minimum_text_and_json(self):
+        self.assertEqual(store.shopping(self.path), "Nothing to buy.\n")
+        self.assertEqual(store.shopping(self.path, as_json=True), "[]\n")
+        store.add(self.path, "rice", 2, "kg")
+        store.set_minimum(self.path, "rice", 5)
+        store.set_minimum(self.path, "pasta", 3)
+        store.add(self.path, "salt", 1)
+        self.assertEqual(
+            store.shopping(self.path),
+            "pasta  0  min 3  need 3\nrice  2 kg  min 5 kg  need 3 kg\n",
+        )
+        text = store.shopping(self.path, as_json=True)
+        rows = json.loads(text)
+        self.assertEqual(
+            rows,
+            [
+                {"name": "pasta", "qty": 0.0, "unit": None, "min": 3.0, "needed": 3.0},
+                {"name": "rice", "qty": 2.0, "unit": "kg", "min": 5.0, "needed": 3.0},
+            ],
+        )
+        self.assertEqual(list(rows[0].keys()), ["name", "qty", "unit", "min", "needed"])
+
+    def test_expiring_task_renders_window_from_supplied_today_and_never_saves(self):
+        today = datetime.date(2026, 3, 10)
+        self.assertEqual(store.expiring(self.path, today, 3), "Nothing expiring.\n")
+        self.assertEqual(store.expiring(self.path, today, 3, as_json=True), "[]\n")
+        store.add(self.path, "milk", 1, "l", datetime.date(2026, 3, 12))
+        store.add(self.path, "beans", 1, None, datetime.date(2026, 3, 10))
+        store.add(self.path, "old", 1, None, datetime.date(2026, 3, 9))
+        store.add(self.path, "rice", 1, None, datetime.date(2026, 3, 14))
+        store.set_minimum(self.path, "pasta", 3)
+        with open(self.path, "rb") as f:
+            before = f.read()
+        self.assertEqual(
+            store.expiring(self.path, today, 3),
+            "beans  1  expires 2026-03-10\nmilk  1 l  expires 2026-03-12\n",
+        )
+        rows = json.loads(store.expiring(self.path, today, 3, as_json=True))
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "name": "beans",
+                    "qty": 1.0,
+                    "unit": None,
+                    "expires": "2026-03-10",
+                    "days_left": 0,
+                },
+                {
+                    "name": "milk",
+                    "qty": 1.0,
+                    "unit": "l",
+                    "expires": "2026-03-12",
+                    "days_left": 2,
+                },
+            ],
+        )
+        self.assertEqual(
+            list(rows[0].keys()), ["name", "qty", "unit", "expires", "days_left"]
+        )
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+
     def test_today_override(self):
         with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-03-04"}):
             self.assertEqual(store.today().isoformat(), "2026-03-04")
