@@ -250,6 +250,64 @@ class PantryTest(unittest.TestCase):
             self.run_cli("shopping"), (0, "beans  2 kg  min 4 kg  need 2 kg\n")
         )
 
+    def test_expiring_window_boundaries_and_ordering(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-03-10"}):
+            self.run_cli("add", "old", "1", "--expires", "2026-03-09")
+            self.run_cli("add", "beans", "1", "--unit", "kg", "--expires", "2026-03-10")
+            self.run_cli("add", "apple", "2", "--expires", "2026-03-10")
+            self.run_cli("add", "milk", "1", "--unit", "l", "--expires", "2026-03-12")
+            self.run_cli("add", "pasta", "1", "--expires", "2026-03-13")
+            self.run_cli("add", "rice", "1", "--expires", "2026-03-14")
+            self.run_cli("add", "salt", "1")
+            code, text = self.run_cli("expiring", "--days", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            text.splitlines(),
+            [
+                "apple  2  expires 2026-03-10",
+                "beans  1 kg  expires 2026-03-10",
+                "milk  1 l  expires 2026-03-12",
+                "pasta  1  expires 2026-03-13",
+            ],
+        )
+
+    def test_expiring_days_zero_means_today_only(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-03-10"}):
+            self.run_cli("add", "beans", "1", "--expires", "2026-03-10")
+            self.run_cli("add", "milk", "1", "--expires", "2026-03-11")
+            code, text = self.run_cli("expiring", "--days", "0")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "beans  1  expires 2026-03-10\n")
+
+    def test_expiring_excludes_tracked_items(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-03-10"}):
+            self.run_cli("add", "beans", "1", "--expires", "2026-03-11")
+            self.run_cli("add", "rice", "1", "--unit", "kg", "--expires", "2026-03-12")
+            self.run_cli("min", "rice", "2")
+            self.run_cli("use", "rice", "1")
+            code, text = self.run_cli("expiring", "--days", "7")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "beans  1  expires 2026-03-11\n")
+
+    def test_expiring_rejects_bad_days(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg", "--expires", "2027-01-01")
+        for argv in (
+            ["expiring"],
+            ["expiring", "--days", "-1"],
+            ["expiring", "--days", "1.5"],
+            ["expiring", "--days", "x"],
+        ):
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli(*argv)
+            self.assertEqual(caught.exception.code, 2)
+        self.assertIn("rice  2 kg", self.run_cli("list")[1])
+
+    def test_expiring_empty_prints_nothing_expiring(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-03-10"}):
+            self.assertEqual(self.run_cli("expiring", "--days", "7"), (0, "Nothing expiring.\n"))
+            self.run_cli("add", "salt", "1")
+            self.assertEqual(self.run_cli("expiring", "--days", "7"), (0, "Nothing expiring.\n"))
+
     def test_add_rejects_bad_quantity_and_date(self):
         for argv in (["add", "rice", "0"], ["add", "rice", "x"], ["add", "rice", "1", "--expires", "soon"]):
             with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
