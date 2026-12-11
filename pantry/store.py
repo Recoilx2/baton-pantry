@@ -17,30 +17,11 @@ def today():
     return datetime.date.today()
 
 
-def load(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return {}
-
-
-def save(path, items):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(items, f, indent=2, sort_keys=True)
-    os.replace(tmp, path)
-
-
 EPSILON = 1e-9
 
 
 class Refusal(Exception):
     """A use that cannot be honoured; the pantry must not be saved."""
-
-
-def is_tracked(item):
-    return item.get("qty", 0) == 0 and item.get("min") is not None
 
 
 @dataclasses.dataclass
@@ -56,8 +37,13 @@ def _is_tracked(item):
 
 
 def _load_records(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            pantry_data = json.load(f)
+    except FileNotFoundError:
+        return {}
     records = {}
-    for name, data in load(path).items():
+    for name, data in pantry_data.items():
         expires = data.get("expires")
         records[name] = _Item(
             qty=data["qty"],
@@ -79,7 +65,10 @@ def _save_records(path, records):
         if item.minimum is not None:
             data["min"] = item.minimum
         items[name] = data
-    save(path, items)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2, sort_keys=True)
+    os.replace(tmp, path)
 
 
 def add(path, name, qty, unit=None, expires=None):
