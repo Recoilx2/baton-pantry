@@ -127,6 +127,63 @@ class PantryTest(unittest.TestCase):
         self.assertEqual(self.run_cli("use", "rice", "2")[0], 0)
         self.assertIn("empty", self.run_cli("list")[1])
 
+    def test_min_on_present_item_prints_and_list_unchanged(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg", "--expires", "2027-01-01")
+        code, text = self.run_cli("min", "rice", "1.5")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "minimum 1.5 rice\n")
+        self.assertIn("rice  2 kg  expires 2027-01-01", self.run_cli("list")[1])
+
+    def test_min_on_absent_item_creates_tracked_item_off_list(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        code, text = self.run_cli("min", "pasta", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "minimum 3 pasta\n")
+        listed = self.run_cli("list")[1]
+        self.assertIn("rice  2 kg", listed)
+        self.assertNotIn("pasta", listed)
+
+    def test_min_rejects_negative_and_nonnumeric(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        for bad in ("-1", "x"):
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli("min", "rice", bad)
+            self.assertEqual(caught.exception.code, 2)
+        self.assertIn("rice  2 kg", self.run_cli("list")[1])
+
+    def test_min_zero_clears_present_item_and_list_unchanged(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg", "--expires", "2027-01-01")
+        self.run_cli("min", "rice", "1")
+        code, text = self.run_cli("min", "rice", "0")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "minimum cleared for rice\n")
+        self.assertIn("rice  2 kg  expires 2027-01-01", self.run_cli("list")[1])
+
+    def test_min_zero_on_absent_item_is_noop(self):
+        code, text = self.run_cli("min", "ghost", "0")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "minimum cleared for ghost\n")
+        listed = self.run_cli("list")[1]
+        self.assertIn("empty", listed)
+        self.assertNotIn("ghost", listed)
+
+    def test_min_zero_on_minimum_free_present_item_is_noop(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        code, text = self.run_cli("min", "rice", "0")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "minimum cleared for rice\n")
+        self.assertIn("rice  2 kg", self.run_cli("list")[1])
+
+    def test_readding_tracked_item_takes_unit_and_expiry_fresh(self):
+        self.run_cli("add", "rice", "1", "--unit", "kg", "--expires", "2027-01-01")
+        self.run_cli("min", "rice", "1")
+        self.run_cli("use", "rice", "1")
+        self.assertEqual(self.run_cli("add", "rice", "2")[0], 0)
+        listed = self.run_cli("list")[1]
+        self.assertIn("rice  2", listed)
+        self.assertNotIn("kg", listed)
+        self.assertNotIn("expires", listed)
+
     def test_add_rejects_bad_quantity_and_date(self):
         for argv in (["add", "rice", "0"], ["add", "rice", "x"], ["add", "rice", "1", "--expires", "soon"]):
             with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):

@@ -1,4 +1,4 @@
-"""Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], use NAME QTY, list."""
+"""Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], use NAME QTY, min NAME QTY, list."""
 import argparse
 import datetime
 import sys
@@ -24,6 +24,16 @@ def positive(text):
     return value
 
 
+def non_negative(text):
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("not a number: %s" % text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must not be negative: %s" % text)
+    return value
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="pantry", description="A small command-line pantry tracker.")
     parser.add_argument("--file", help="pantry file (default: $PANTRY_FILE or ~/.pantry.json)")
@@ -36,6 +46,9 @@ def build_parser():
     use = sub.add_parser("use", help="use stock of an item")
     use.add_argument("name")
     use.add_argument("qty", type=positive)
+    min_parser = sub.add_parser("min", help="set an item's minimum")
+    min_parser.add_argument("name")
+    min_parser.add_argument("qty", type=non_negative)
     sub.add_parser("list", help="list what is in the pantry")
     return parser
 
@@ -50,6 +63,15 @@ def cmd_use(args, items, out):
     store.use(items, args.name, args.qty)
     out.write("used %g %s\n" % (args.qty, args.name))
     return True
+
+
+def cmd_min(args, items, out):
+    changed = store.set_minimum(items, args.name, args.qty)
+    if args.qty > 0:
+        out.write("minimum %g %s\n" % (args.qty, args.name))
+    else:
+        out.write("minimum cleared for %s\n" % args.name)
+    return changed
 
 
 def cmd_list(args, items, out):
@@ -70,7 +92,7 @@ def cmd_list(args, items, out):
     return False
 
 
-COMMANDS = {"add": cmd_add, "use": cmd_use, "list": cmd_list}
+COMMANDS = {"add": cmd_add, "use": cmd_use, "min": cmd_min, "list": cmd_list}
 
 
 def main(argv=None, out=None):

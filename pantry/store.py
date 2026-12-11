@@ -64,13 +64,46 @@ def use(items, name, qty):
     return item
 
 
+def set_minimum(items, name, qty):
+    """Set an item's minimum, creating a tracked item when absent; zero clears.
+
+    Returns True when the pantry changed. Clearing a tracked item forgets
+    it completely; clearing an absent or minimum-free item changes nothing.
+    """
+    item = items.get(name)
+    if qty > 0:
+        if item is None:
+            item = {"qty": 0.0, "unit": None, "expires": None}
+            items[name] = item
+        item["min"] = qty
+        return True
+    if item is None:
+        return False
+    if is_tracked(item):
+        del items[name]
+        return True
+    if item.get("min") is None:
+        return False
+    del item["min"]
+    return True
+
+
 def add(items, name, qty, unit=None, expires=None):
-    """Add qty of an item. An existing item keeps its unit and date unless new ones are given."""
+    """Add qty of an item. An existing item keeps its unit and date unless new ones are given.
+
+    A tracked item instead takes its unit and date fresh from this call,
+    keeping only its minimum.
+    """
     item = items.get(name, {"qty": 0.0, "unit": None, "expires": None})
+    tracked = is_tracked(item)
     item["qty"] = item["qty"] + qty
-    if unit:
+    if tracked:
         item["unit"] = unit
-    if expires:
         item["expires"] = expires
+    else:
+        if unit:
+            item["unit"] = unit
+        if expires:
+            item["expires"] = expires
     items[name] = item
     return item
