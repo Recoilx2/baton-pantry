@@ -16,25 +16,25 @@ def date_arg(text):
     return text
 
 
-def positive(text):
+def _finite_number(text):
     try:
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError("not a number: %s" % text)
     if not math.isfinite(value):
         raise argparse.ArgumentTypeError("must be a finite number: %s" % text)
+    return value
+
+
+def positive(text):
+    value = _finite_number(text)
     if value <= 0:
         raise argparse.ArgumentTypeError("must be above zero: %s" % text)
     return value
 
 
 def non_negative(text):
-    try:
-        value = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError("not a number: %s" % text)
-    if not math.isfinite(value):
-        raise argparse.ArgumentTypeError("must be a finite number: %s" % text)
+    value = _finite_number(text)
     if value < 0:
         raise argparse.ArgumentTypeError("must not be negative: %s" % text)
     return value
