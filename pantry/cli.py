@@ -10,37 +10,40 @@ from pantry import store
 
 def date_arg(text):
     try:
-        datetime.date.fromisoformat(text)
+        return datetime.date.fromisoformat(text)
     except ValueError:
         raise argparse.ArgumentTypeError("not a date (use YYYY-MM-DD): %s" % text)
-    return text
 
 
-def positive(text):
+def _finite_number(text):
+    if "_" in text:
+        raise argparse.ArgumentTypeError("not a number: %s" % text)
     try:
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError("not a number: %s" % text)
     if not math.isfinite(value):
         raise argparse.ArgumentTypeError("must be a finite number: %s" % text)
+    return value
+
+
+def positive(text):
+    value = _finite_number(text)
     if value <= 0:
         raise argparse.ArgumentTypeError("must be above zero: %s" % text)
     return value
 
 
 def non_negative(text):
-    try:
-        value = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError("not a number: %s" % text)
-    if not math.isfinite(value):
-        raise argparse.ArgumentTypeError("must be a finite number: %s" % text)
+    value = _finite_number(text)
     if value < 0:
         raise argparse.ArgumentTypeError("must not be negative: %s" % text)
     return value
 
 
 def whole_days(text):
+    if "_" in text:
+        raise argparse.ArgumentTypeError("must be a whole number of days: %s" % text)
     try:
         value = int(text)
     except ValueError:
@@ -73,12 +76,6 @@ def build_parser():
     list_parser = sub.add_parser("list", help="list what is in the pantry")
     list_parser.add_argument("--json", action="store_true", help="print a JSON array")
     return parser
-
-
-def cmd_add(args, items, out):
-    store.add(items, args.name, args.qty, args.unit, args.expires)
-    out.write("added %g %s\n" % (args.qty, args.name))
-    return True
 
 
 def cmd_use(args, items, out):
@@ -169,37 +166,11 @@ def cmd_expiring(args, items, out):
     return False
 
 
-def cmd_list(args, items, out):
-    shown = [name for name in sorted(items) if not store.is_tracked(items[name])]
-    if args.json:
-        return write_json(
-            [
-                {
-                    "name": name,
-                    "qty": items[name]["qty"],
-                    "unit": items[name].get("unit"),
-                    "expires": items[name].get("expires"),
-                    "min": items[name].get("min"),
-                }
-                for name in shown
-            ],
-            out,
-        )
-    if not shown:
-        out.write("The pantry is empty.\n")
-    today = store.today().isoformat()
-    for name in shown:
-        out.write(list_line(name, items[name], today) + "\n")
-    return False
-
-
 COMMANDS = {
-    "add": cmd_add,
     "use": cmd_use,
     "min": cmd_min,
     "shopping": cmd_shopping,
     "expiring": cmd_expiring,
-    "list": cmd_list,
 }
 
 
@@ -207,6 +178,12 @@ def main(argv=None, out=None):
     out = out or sys.stdout
     args = build_parser().parse_args(argv)
     path = args.file or store.default_path()
+    if args.command == "add":
+        out.write(store.add(path, args.name, args.qty, args.unit, args.expires))
+        return 0
+    if args.command == "list":
+        out.write(store.list_view(path, store.today(), args.json))
+        return 0
     items = store.load(path)
     try:
         changed = COMMANDS[args.command](args, items, out)

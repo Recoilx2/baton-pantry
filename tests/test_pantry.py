@@ -1,3 +1,4 @@
+import datetime
 import io
 import json
 import os
@@ -28,16 +29,26 @@ class PantryTest(unittest.TestCase):
         self.assertEqual(store.load(self.path), items)
 
     def test_add_new_item(self):
-        items = {}
-        store.add(items, "rice", 2, "kg", "2027-01-01")
-        self.assertEqual(items["rice"], {"qty": 2, "unit": "kg", "expires": "2027-01-01"})
+        text = store.add(self.path, "rice", 2, "kg", datetime.date(2027, 1, 1))
+        self.assertEqual(text, "added 2 rice\n")
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(
+                json.load(f),
+                {"rice": {"qty": 2.0, "unit": "kg", "expires": "2027-01-01"}},
+            )
+        self.assertEqual(
+            store.list_view(self.path, datetime.date(2026, 3, 10)),
+            "rice  2 kg  expires 2027-01-01\n",
+        )
 
     def test_add_existing_item_sums_and_keeps_unit(self):
-        items = {}
-        store.add(items, "rice", 2, "kg")
-        store.add(items, "rice", 1)
-        self.assertEqual(items["rice"]["qty"], 3)
-        self.assertEqual(items["rice"]["unit"], "kg")
+        store.add(self.path, "rice", 2, "kg")
+        text = store.add(self.path, "rice", 1)
+        self.assertEqual(text, "added 1 rice\n")
+        with open(self.path, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["rice"]["qty"], 3.0)
+        self.assertEqual(saved["rice"]["unit"], "kg")
 
     def test_today_override(self):
         with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-03-04"}):
@@ -185,6 +196,22 @@ class PantryTest(unittest.TestCase):
         self.assertIn("rice  2 kg", self.run_cli("list")[1])
         self.assertEqual(self.run_cli("use", "rice", "2")[0], 0)
         self.assertIn("empty", self.run_cli("list")[1])
+
+    def test_old_format_file_without_minimum_resaves_byte_identically(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write(
+                '{\n  "rice": {\n    "expires": null,\n    "qty": 2.0,\n'
+                '    "unit": "kg"\n  },\n  "salt": {\n    "expires": null,\n'
+                '    "qty": 1.0,\n    "unit": null\n  }\n}'
+            )
+        self.assertEqual(self.run_cli("add", "rice", "1")[0], 0)
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(
+                f.read(),
+                '{\n  "rice": {\n    "expires": null,\n    "qty": 3.0,\n'
+                '    "unit": "kg"\n  },\n  "salt": {\n    "expires": null,\n'
+                '    "qty": 1.0,\n    "unit": null\n  }\n}',
+            )
 
     def test_min_on_present_item_prints_and_list_unchanged(self):
         self.run_cli("add", "rice", "2", "--unit", "kg", "--expires", "2027-01-01")
@@ -354,6 +381,7 @@ class PantryTest(unittest.TestCase):
             ["expiring"],
             ["expiring", "--days", "-1"],
             ["expiring", "--days", "1.5"],
+            ["expiring", "--days", "1_0"],
             ["expiring", "--days", "x"],
         ):
             with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
@@ -454,6 +482,64 @@ class PantryTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
                 self.run_cli(*argv)
             self.assertEqual(caught.exception.code, 2)
+
+    def test_add_rejects_underscore_quantity(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        for argv in (["add", "milk", "1_0"], ["add", "rice", "1_0"]):
+            out = io.StringIO()
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                cli.main(["--file", self.path] + argv, out)
+            self.assertEqual(caught.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        listed = self.run_cli("list")[1]
+        self.assertIn("rice  2 kg", listed)
+        self.assertNotIn("milk", listed)
+
+    def test_use_rejects_underscore_quantity(self):
+        self.run_cli("add", "milk", "20")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        out = io.StringIO()
+        with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+            cli.main(["--file", self.path, "use", "milk", "1_0"], out)
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(out.getvalue(), "")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertIn("milk  20", self.run_cli("list")[1])
+
+    def test_min_rejects_underscore_quantity(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        self.run_cli("min", "rice", "5")
+        self.run_cli("min", "pasta", "3")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        for argv in (["min", "rice", "1_0"], ["min", "pasta", "1_0"], ["min", "beans", "1_0"]):
+            out = io.StringIO()
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                cli.main(["--file", self.path] + argv, out)
+            self.assertEqual(caught.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(
+            self.run_cli("shopping"),
+            (0, "pasta  0  min 3  need 3\nrice  2 kg  min 5 kg  need 3 kg\n"),
+        )
+        self.assertIn("rice  2 kg", self.run_cli("list")[1])
+
+    def test_scientific_quantity_forms_still_accepted(self):
+        code, text = self.run_cli("add", "rice", "1e2")
+        self.assertEqual((code, text), (0, "added 100 rice\n"))
+        code, text = self.run_cli("use", "rice", "1e1")
+        self.assertEqual((code, text), (0, "used 10 rice\n"))
+        code, text = self.run_cli("min", "rice", "1e1")
+        self.assertEqual((code, text), (0, "minimum 10 rice\n"))
+        self.assertIn("rice  90", self.run_cli("list")[1])
 
 
 if __name__ == "__main__":
