@@ -102,6 +102,24 @@ def below_minimum(items):
     return rows
 
 
+def expiring(items, days):
+    """Items expiring today through today+days, soonest first.
+
+    Returns (name, item, days_left) sorted by expiry then name. Tracked
+    and dateless items never appear.
+    """
+    start = today()
+    rows = []
+    for name, item in items.items():
+        if is_tracked(item) or not item.get("expires"):
+            continue
+        days_left = (datetime.date.fromisoformat(item["expires"]) - start).days
+        if 0 <= days_left <= days:
+            rows.append((name, item, days_left))
+    rows.sort(key=lambda row: (row[1]["expires"], row[0]))
+    return rows
+
+
 def add(items, name, qty, unit=None, expires=None):
     """Add qty of an item. An existing item keeps its unit and date unless new ones are given.
 

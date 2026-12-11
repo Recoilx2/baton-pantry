@@ -1,4 +1,4 @@
-"""Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], use NAME QTY, min NAME QTY, shopping, list."""
+"""Command line: pantry add NAME QTY [--unit U] [--expires YYYY-MM-DD], use NAME QTY, min NAME QTY, shopping, expiring --days N, list."""
 import argparse
 import datetime
 import sys
@@ -34,6 +34,16 @@ def non_negative(text):
     return value
 
 
+def whole_days(text):
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a whole number of days: %s" % text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must not be negative: %s" % text)
+    return value
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="pantry", description="A small command-line pantry tracker.")
     parser.add_argument("--file", help="pantry file (default: $PANTRY_FILE or ~/.pantry.json)")
@@ -50,6 +60,8 @@ def build_parser():
     min_parser.add_argument("name")
     min_parser.add_argument("qty", type=non_negative)
     sub.add_parser("shopping", help="list items below their minimum")
+    expiring = sub.add_parser("expiring", help="list items expiring soon")
+    expiring.add_argument("--days", required=True, type=whole_days, metavar="N")
     sub.add_parser("list", help="list what is in the pantry")
     return parser
 
@@ -94,21 +106,34 @@ def cmd_shopping(args, items, out):
     return False
 
 
+def list_line(name, item, today):
+    line = "%s  %g" % (name, item["qty"])
+    if item["unit"]:
+        line += " " + item["unit"]
+    if item["expires"]:
+        line += "  expires " + item["expires"]
+        if item["expires"] < today:
+            line += " (expired)"
+    return line
+
+
+def cmd_expiring(args, items, out):
+    rows = store.expiring(items, args.days)
+    if not rows:
+        out.write("Nothing expiring.\n")
+    today = store.today().isoformat()
+    for name, item, _days_left in rows:
+        out.write(list_line(name, item, today) + "\n")
+    return False
+
+
 def cmd_list(args, items, out):
     shown = [name for name in sorted(items) if not store.is_tracked(items[name])]
     if not shown:
         out.write("The pantry is empty.\n")
     today = store.today().isoformat()
     for name in shown:
-        item = items[name]
-        line = "%s  %g" % (name, item["qty"])
-        if item["unit"]:
-            line += " " + item["unit"]
-        if item["expires"]:
-            line += "  expires " + item["expires"]
-            if item["expires"] < today:
-                line += " (expired)"
-        out.write(line + "\n")
+        out.write(list_line(name, items[name], today) + "\n")
     return False
 
 
@@ -117,6 +142,7 @@ COMMANDS = {
     "use": cmd_use,
     "min": cmd_min,
     "shopping": cmd_shopping,
+    "expiring": cmd_expiring,
     "list": cmd_list,
 }
 
