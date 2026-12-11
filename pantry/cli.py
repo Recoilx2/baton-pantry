@@ -78,21 +78,6 @@ def build_parser():
     return parser
 
 
-def cmd_use(args, items, out):
-    store.use(items, args.name, args.qty)
-    out.write("used %g %s\n" % (args.qty, args.name))
-    return True
-
-
-def cmd_min(args, items, out):
-    changed = store.set_minimum(items, args.name, args.qty)
-    if args.qty > 0:
-        out.write("minimum %g %s\n" % (args.qty, args.name))
-    else:
-        out.write("minimum cleared for %s\n" % args.name)
-    return changed
-
-
 def write_json(rows, out):
     out.write(json.dumps(rows) + "\n")
     return False
@@ -167,8 +152,6 @@ def cmd_expiring(args, items, out):
 
 
 COMMANDS = {
-    "use": cmd_use,
-    "min": cmd_min,
     "shopping": cmd_shopping,
     "expiring": cmd_expiring,
 }
@@ -184,8 +167,14 @@ def main(argv=None, out=None):
     if args.command == "list":
         out.write(store.list_view(path, store.today(), args.json))
         return 0
-    items = store.load(path)
     try:
+        if args.command == "use":
+            out.write(store.use(path, args.name, args.qty))
+            return 0
+        if args.command == "min":
+            out.write(store.set_minimum(path, args.name, args.qty))
+            return 0
+        items = store.load(path)
         changed = COMMANDS[args.command](args, items, out)
     except store.Refusal as refused:
         sys.stderr.write(str(refused) + "\n")
