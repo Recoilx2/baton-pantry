@@ -2,6 +2,7 @@
 import argparse
 import datetime
 import json
+import math
 import sys
 
 from pantry import store
@@ -20,6 +21,8 @@ def positive(text):
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError("not a number: %s" % text)
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError("must be a finite number: %s" % text)
     if value <= 0:
         raise argparse.ArgumentTypeError("must be above zero: %s" % text)
     return value
@@ -30,6 +33,8 @@ def non_negative(text):
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError("not a number: %s" % text)
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError("must be a finite number: %s" % text)
     if value < 0:
         raise argparse.ArgumentTypeError("must not be negative: %s" % text)
     return value
