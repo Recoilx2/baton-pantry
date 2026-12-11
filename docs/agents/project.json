@@ -1,0 +1,75 @@
+{
+  "main_branch": "main",
+  "verify_command": "python3 -m unittest discover -s tests",
+  "ci_setup_steps": [],
+  "setup_complete": "8.8",
+  "setup_mode": "existing",
+  "evidence_dir": null,
+  "paid_run_switch": "PAID_RUN",
+  "job_limit": "2h",
+  "survey_every_merged_tickets": 4,
+  "checkpoint_after_jobs": 8,
+  "keep_session_logs": 20,
+  "ticket_limits": {
+    "acceptance_criteria": 8,
+    "touches": 10
+  },
+  "review_rounds": 2,
+  "owner_review_paths": [],
+  "ladders_per_ticket": 2,
+  "max_parallel_implementers": 1,
+  "notify_command": "printf '\\a%s\\n' {message}",
+  "resume_command": "AGENT_SIGNATURE=orchestrator PATH=\"$PWD/tools/agents/guard:$PATH\" opencode --prompt \"/bt-resume\"",
+  "watch_stale_minutes": 10,
+  "small_fixes_spec": 1,
+  "harness_commands": {
+    "OpenCode": [
+      "opencode",
+      "run",
+      "--standalone",
+      "--agent",
+      "{role}",
+      "{model_args}",
+      "{prompt}"
+    ]
+  },
+  "roles": {
+    "orchestrator": {
+      "harness": "OpenCode",
+      "model": "openrouter/meta/muse-ember-1.1:free",
+      "effort": "default"
+    },
+    "implementer": {
+      "harness": "OpenCode",
+      "model": "openrouter/google/gemma-4-31b-it:free",
+      "effort": "default",
+      "model_args": [
+        "--model",
+        "openrouter/google/gemma-4-31b-it:free"
+      ],
+      "agent_file": ".opencode/agents/implementer.md"
+    },
+    "reviewer": {
+      "harness": "OpenCode",
+      "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+      "effort": "default",
+      "model_args": [
+        "--model",
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+      ],
+      "agent_file": ".opencode/agents/reviewer.md"
+    },
+    "reviewer2": {
+      "harness": "OpenCode",
+      "model": "openrouter/liquid/lfm-3-1.7b:free",
+      "effort": "default",
+      "model_args": [
+        "--model",
+        "openrouter/liquid/lfm-3-1.7b:free"
+      ],
+      "agent_file": ".opencode/agents/reviewer2.md"
+    }
+  },
+  "extras": {},
+  "mirror": true
+}
