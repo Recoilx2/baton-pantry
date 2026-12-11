@@ -1,3 +1,4 @@
+import datetime
 import io
 import json
 import os
@@ -19,25 +20,132 @@ class PantryTest(unittest.TestCase):
         code = cli.main(["--file", self.path] + list(argv), out)
         return code, out.getvalue()
 
-    def test_load_missing_file_is_empty(self):
-        self.assertEqual(store.load(self.path), {})
+    def test_missing_file_reads_empty_through_list_task(self):
+        self.assertEqual(
+            store.list_view(self.path, datetime.date(2026, 3, 10)),
+            "The pantry is empty.\n",
+        )
 
-    def test_save_then_load(self):
-        items = {"rice": {"qty": 2.5, "unit": "kg", "expires": None}}
-        store.save(self.path, items)
-        self.assertEqual(store.load(self.path), items)
+    def test_add_then_list_round_trip_with_file_bytes(self):
+        self.assertEqual(store.add(self.path, "rice", 2.5, "kg"), "added 2.5 rice\n")
+        self.assertEqual(
+            store.list_view(self.path, datetime.date(2026, 3, 10)), "rice  2.5 kg\n"
+        )
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(
+                f.read(),
+                '{\n  "rice": {\n    "expires": null,\n    "qty": 2.5,\n'
+                '    "unit": "kg"\n  }\n}',
+            )
 
     def test_add_new_item(self):
-        items = {}
-        store.add(items, "rice", 2, "kg", "2027-01-01")
-        self.assertEqual(items["rice"], {"qty": 2, "unit": "kg", "expires": "2027-01-01"})
+        text = store.add(self.path, "rice", 2, "kg", datetime.date(2027, 1, 1))
+        self.assertEqual(text, "added 2 rice\n")
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(
+                json.load(f),
+                {"rice": {"qty": 2.0, "unit": "kg", "expires": "2027-01-01"}},
+            )
+        self.assertEqual(
+            store.list_view(self.path, datetime.date(2026, 3, 10)),
+            "rice  2 kg  expires 2027-01-01\n",
+        )
 
     def test_add_existing_item_sums_and_keeps_unit(self):
-        items = {}
-        store.add(items, "rice", 2, "kg")
-        store.add(items, "rice", 1)
-        self.assertEqual(items["rice"]["qty"], 3)
-        self.assertEqual(items["rice"]["unit"], "kg")
+        store.add(self.path, "rice", 2, "kg")
+        text = store.add(self.path, "rice", 1)
+        self.assertEqual(text, "added 1 rice\n")
+        with open(self.path, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["rice"]["qty"], 3.0)
+        self.assertEqual(saved["rice"]["unit"], "kg")
+
+    def test_use_task_refusal_leaves_file_untouched(self):
+        store.add(self.path, "rice", 2, "kg")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        with self.assertRaises(store.Refusal) as caught:
+            store.use(self.path, "rice", 5)
+        self.assertEqual(str(caught.exception), "cannot use 5 rice: only 2 available")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_set_minimum_task_noop_clear_saves_nothing(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write('{"rice": {"qty": 2.0, "unit": "kg", "expires": null}}')
+        self.assertEqual(
+            store.set_minimum(self.path, "rice", 0), "minimum cleared for rice\n"
+        )
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(
+                f.read(), '{"rice": {"qty": 2.0, "unit": "kg", "expires": null}}'
+            )
+        self.assertEqual(
+            store.set_minimum(self.path, "ghost", 0), "minimum cleared for ghost\n"
+        )
+
+    def test_shopping_task_renders_below_minimum_text_and_json(self):
+        self.assertEqual(store.shopping(self.path), "Nothing to buy.\n")
+        self.assertEqual(store.shopping(self.path, as_json=True), "[]\n")
+        store.add(self.path, "rice", 2, "kg")
+        store.set_minimum(self.path, "rice", 5)
+        store.set_minimum(self.path, "pasta", 3)
+        store.add(self.path, "salt", 1)
+        self.assertEqual(
+            store.shopping(self.path),
+            "pasta  0  min 3  need 3\nrice  2 kg  min 5 kg  need 3 kg\n",
+        )
+        text = store.shopping(self.path, as_json=True)
+        rows = json.loads(text)
+        self.assertEqual(
+            rows,
+            [
+                {"name": "pasta", "qty": 0.0, "unit": None, "min": 3.0, "needed": 3.0},
+                {"name": "rice", "qty": 2.0, "unit": "kg", "min": 5.0, "needed": 3.0},
+            ],
+        )
+        self.assertEqual(list(rows[0].keys()), ["name", "qty", "unit", "min", "needed"])
+
+    def test_expiring_task_renders_window_from_supplied_today_and_never_saves(self):
+        today = datetime.date(2026, 3, 10)
+        self.assertEqual(store.expiring(self.path, today, 3), "Nothing expiring.\n")
+        self.assertEqual(store.expiring(self.path, today, 3, as_json=True), "[]\n")
+        store.add(self.path, "milk", 1, "l", datetime.date(2026, 3, 12))
+        store.add(self.path, "beans", 1, None, datetime.date(2026, 3, 10))
+        store.add(self.path, "old", 1, None, datetime.date(2026, 3, 9))
+        store.add(self.path, "rice", 1, None, datetime.date(2026, 3, 14))
+        store.set_minimum(self.path, "pasta", 3)
+        with open(self.path, "rb") as f:
+            before = f.read()
+        self.assertEqual(
+            store.expiring(self.path, today, 3),
+            "beans  1  expires 2026-03-10\nmilk  1 l  expires 2026-03-12\n",
+        )
+        rows = json.loads(store.expiring(self.path, today, 3, as_json=True))
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "name": "beans",
+                    "qty": 1.0,
+                    "unit": None,
+                    "expires": "2026-03-10",
+                    "days_left": 0,
+                },
+                {
+                    "name": "milk",
+                    "qty": 1.0,
+                    "unit": "l",
+                    "expires": "2026-03-12",
+                    "days_left": 2,
+                },
+            ],
+        )
+        self.assertEqual(
+            list(rows[0].keys()), ["name", "qty", "unit", "expires", "days_left"]
+        )
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
 
     def test_today_override(self):
         with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-03-04"}):
@@ -185,6 +293,22 @@ class PantryTest(unittest.TestCase):
         self.assertIn("rice  2 kg", self.run_cli("list")[1])
         self.assertEqual(self.run_cli("use", "rice", "2")[0], 0)
         self.assertIn("empty", self.run_cli("list")[1])
+
+    def test_old_format_file_without_minimum_resaves_byte_identically(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write(
+                '{\n  "rice": {\n    "expires": null,\n    "qty": 2.0,\n'
+                '    "unit": "kg"\n  },\n  "salt": {\n    "expires": null,\n'
+                '    "qty": 1.0,\n    "unit": null\n  }\n}'
+            )
+        self.assertEqual(self.run_cli("add", "rice", "1")[0], 0)
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(
+                f.read(),
+                '{\n  "rice": {\n    "expires": null,\n    "qty": 3.0,\n'
+                '    "unit": "kg"\n  },\n  "salt": {\n    "expires": null,\n'
+                '    "qty": 1.0,\n    "unit": null\n  }\n}',
+            )
 
     def test_min_on_present_item_prints_and_list_unchanged(self):
         self.run_cli("add", "rice", "2", "--unit", "kg", "--expires", "2027-01-01")
@@ -354,6 +478,7 @@ class PantryTest(unittest.TestCase):
             ["expiring"],
             ["expiring", "--days", "-1"],
             ["expiring", "--days", "1.5"],
+            ["expiring", "--days", "1_0"],
             ["expiring", "--days", "x"],
         ):
             with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
@@ -454,6 +579,64 @@ class PantryTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
                 self.run_cli(*argv)
             self.assertEqual(caught.exception.code, 2)
+
+    def test_add_rejects_underscore_quantity(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        for argv in (["add", "milk", "1_0"], ["add", "rice", "1_0"]):
+            out = io.StringIO()
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                cli.main(["--file", self.path] + argv, out)
+            self.assertEqual(caught.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        listed = self.run_cli("list")[1]
+        self.assertIn("rice  2 kg", listed)
+        self.assertNotIn("milk", listed)
+
+    def test_use_rejects_underscore_quantity(self):
+        self.run_cli("add", "milk", "20")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        out = io.StringIO()
+        with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+            cli.main(["--file", self.path, "use", "milk", "1_0"], out)
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(out.getvalue(), "")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertIn("milk  20", self.run_cli("list")[1])
+
+    def test_min_rejects_underscore_quantity(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        self.run_cli("min", "rice", "5")
+        self.run_cli("min", "pasta", "3")
+        with open(self.path, "rb") as f:
+            before = f.read()
+        for argv in (["min", "rice", "1_0"], ["min", "pasta", "1_0"], ["min", "beans", "1_0"]):
+            out = io.StringIO()
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                cli.main(["--file", self.path] + argv, out)
+            self.assertEqual(caught.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(
+            self.run_cli("shopping"),
+            (0, "pasta  0  min 3  need 3\nrice  2 kg  min 5 kg  need 3 kg\n"),
+        )
+        self.assertIn("rice  2 kg", self.run_cli("list")[1])
+
+    def test_scientific_quantity_forms_still_accepted(self):
+        code, text = self.run_cli("add", "rice", "1e2")
+        self.assertEqual((code, text), (0, "added 100 rice\n"))
+        code, text = self.run_cli("use", "rice", "1e1")
+        self.assertEqual((code, text), (0, "used 10 rice\n"))
+        code, text = self.run_cli("min", "rice", "1e1")
+        self.assertEqual((code, text), (0, "minimum 10 rice\n"))
+        self.assertIn("rice  90", self.run_cli("list")[1])
 
 
 if __name__ == "__main__":

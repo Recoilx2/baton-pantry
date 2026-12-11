@@ -58,3 +58,9 @@ line per harness, what the setup session checked from inside the harness's shell
 
 <!-- Rules that apply only to this project, each naming the incident that
 caused it. General rules go to the master copy instead. -->
+
+- Brief a batch runner dispatched as a sub-agent to build inline: on this
+  harness it cannot spawn per-ticket sub-agents (nested dispatch was
+  depth-refused in the spec #3 batch, with the same fallback for #4). Use
+  bt-implement-spec's No sub-agents path, and disclose the inline
+  self-checks in the batch report.
