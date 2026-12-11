@@ -1,4 +1,5 @@
 """Reads and writes the pantry file: {name: {qty, unit, expires, min?}}; absent min means none."""
+import dataclasses
 import datetime
 import json
 import os
@@ -122,22 +123,98 @@ def expiring(items, days):
     return rows
 
 
-def add(items, name, qty, unit=None, expires=None):
-    """Add qty of an item. An existing item keeps its unit and date unless new ones are given.
+@dataclasses.dataclass
+class _Item:
+    qty: float
+    unit: str | None = None
+    expires: datetime.date | None = None
+    minimum: float | None = None
 
+
+def _is_tracked(item):
+    return item.qty == 0 and item.minimum is not None
+
+
+def _load_records(path):
+    records = {}
+    for name, data in load(path).items():
+        expires = data.get("expires")
+        records[name] = _Item(
+            qty=data["qty"],
+            unit=data.get("unit"),
+            expires=datetime.date.fromisoformat(expires) if expires else None,
+            minimum=data.get("min"),
+        )
+    return records
+
+
+def _save_records(path, records):
+    items = {}
+    for name, item in records.items():
+        data = {
+            "qty": item.qty,
+            "unit": item.unit,
+            "expires": item.expires.isoformat() if item.expires else None,
+        }
+        if item.minimum is not None:
+            data["min"] = item.minimum
+        items[name] = data
+    save(path, items)
+
+
+def add(path, name, qty, unit=None, expires=None):
+    """Add qty of an item and return the confirmation line.
+
+    An existing item keeps its unit and date unless new ones are given.
     A tracked item instead takes its unit and date fresh from this call,
     keeping only its minimum.
     """
-    item = items.get(name, {"qty": 0.0, "unit": None, "expires": None})
-    tracked = is_tracked(item)
-    item["qty"] = item["qty"] + qty
+    items = _load_records(path)
+    item = items.get(name)
+    if item is None:
+        item = _Item(qty=0.0)
+        items[name] = item
+    tracked = _is_tracked(item)
+    item.qty = item.qty + qty
     if tracked:
-        item["unit"] = unit
-        item["expires"] = expires
+        item.unit = unit
+        item.expires = expires
     else:
         if unit:
-            item["unit"] = unit
+            item.unit = unit
         if expires:
-            item["expires"] = expires
-    items[name] = item
-    return item
+            item.expires = expires
+    _save_records(path, items)
+    return "added %g %s\n" % (qty, name)
+
+
+def list_view(path, today, as_json=False):
+    """Return the finished list text, judging expiry against today."""
+    items = _load_records(path)
+    shown = [name for name in sorted(items) if not _is_tracked(items[name])]
+    if as_json:
+        rows = [
+            {
+                "name": name,
+                "qty": items[name].qty,
+                "unit": items[name].unit,
+                "expires": items[name].expires.isoformat() if items[name].expires else None,
+                "min": items[name].minimum,
+            }
+            for name in shown
+        ]
+        return json.dumps(rows) + "\n"
+    if not shown:
+        return "The pantry is empty.\n"
+    lines = []
+    for name in shown:
+        item = items[name]
+        line = "%s  %g" % (name, item.qty)
+        if item.unit:
+            line += " " + item.unit
+        if item.expires:
+            line += "  expires " + item.expires.isoformat()
+            if item.expires < today:
+                line += " (expired)"
+        lines.append(line + "\n")
+    return "".join(lines)
