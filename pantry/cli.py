@@ -3,6 +3,7 @@ pantry use NAME QTY, pantry min NAME QTY, pantry shopping, pantry expiring
 --days N, pantry list."""
 import argparse
 import datetime
+import json
 import sys
 
 from pantry import store
@@ -55,16 +56,22 @@ def build_parser():
     add.add_argument("qty", type=positive)
     add.add_argument("--unit")
     add.add_argument("--expires", type=date_arg, metavar="YYYY-MM-DD")
-    sub.add_parser("list", help="list what is in the pantry")
+    list_parser = sub.add_parser("list", help="list what is in the pantry")
+    list_parser.add_argument("--json", action="store_true",
+                             help="output the view as a JSON array")
     use = sub.add_parser("use", help="use a quantity of an item")
     use.add_argument("name")
     use.add_argument("qty", type=positive)
     min = sub.add_parser("min", help="set or clear an item's minimum")
     min.add_argument("name")
     min.add_argument("qty", type=min_qty)
-    shopping = sub.add_parser("shopping", help="list items below their minimum")
+    shopping_parser = sub.add_parser("shopping", help="list items below their minimum")
+    shopping_parser.add_argument("--json", action="store_true",
+                                 help="output the view as a JSON array")
     expiring = sub.add_parser("expiring", help="list items expiring within N days")
     expiring.add_argument("--days", required=True, type=whole_days, metavar="N")
+    expiring.add_argument("--json", action="store_true",
+                          help="output the view as a JSON array")
     return parser
 
 
@@ -95,18 +102,39 @@ def item_line(name, item, today):
     return line
 
 
+def list_rows(items):
+    """The pantry list: items with a quantity above zero, sorted by name."""
+    return [(name, items[name]) for name in sorted(items) if items[name]["qty"] > 0]
+
+
+def list_item(name, item):
+    return {"name": name, "qty": item["qty"], "unit": item.get("unit"),
+            "expires": item.get("expires"), "min": item.get("min")}
+
+
 def cmd_list(args, items, out):
     today = store.today().isoformat()
-    names = [name for name in sorted(items) if items[name]["qty"] > 0]
-    if not names:
+    rows = list_rows(items)
+    if args.json:
+        out.write(json.dumps([list_item(name, item) for name, item in rows]))
+        return False
+    if not rows:
         out.write("The pantry is empty.\n")
-    for name in names:
-        out.write(item_line(name, items[name], today) + "\n")
+    for name, item in rows:
+        out.write(item_line(name, item, today) + "\n")
     return False
+
+
+def shopping_item(name, item, need):
+    return {"name": name, "qty": item["qty"], "min": item.get("min"),
+            "needed": need, "unit": item.get("unit")}
 
 
 def cmd_shopping(args, items, out):
     rows = store.below_minimum(items)
+    if args.json:
+        out.write(json.dumps([shopping_item(name, item, need) for name, item, need in rows]))
+        return False
     if not rows:
         out.write("Nothing to buy.\n")
     for name, item, need in rows:
@@ -116,8 +144,16 @@ def cmd_shopping(args, items, out):
     return False
 
 
+def expiring_item(name, item):
+    return {"name": name, "qty": item["qty"], "unit": item.get("unit"),
+            "expires": item.get("expires")}
+
+
 def cmd_expiring(args, items, out):
     rows = store.expiring(items, args.days)
+    if args.json:
+        out.write(json.dumps([expiring_item(name, item) for name, item in rows]))
+        return False
     if not rows:
         out.write("Nothing expiring.\n")
     today = store.today().isoformat()

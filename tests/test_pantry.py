@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -17,6 +18,12 @@ class PantryTest(unittest.TestCase):
         out = io.StringIO()
         code = cli.main(["--file", self.path] + list(argv), out)
         return code, out.getvalue()
+
+    def run_cli_json(self, *argv):
+        try:
+            return self.run_cli(*argv)
+        except SystemExit:
+            self.fail("--json was rejected: %s" % " ".join(argv))
 
     def test_load_missing_file_is_empty(self):
         self.assertEqual(store.load(self.path), {})
@@ -293,6 +300,81 @@ class PantryTest(unittest.TestCase):
             code, text = self.run_cli("expiring", "--days", "5")
         self.assertEqual(code, 0)
         self.assertEqual(text, "Nothing expiring.\n")
+
+    def test_list_json_prints_array_sorted_by_name_with_nulls(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg", "--expires", "2027-01-01")
+        self.run_cli("add", "beans", "1")
+        self.run_cli("min", "rice", "1")
+        self.run_cli("min", "eggs", "1")
+        self.run_cli("add", "eggs", "1")
+        self.run_cli("use", "eggs", "1")
+        code, text = self.run_cli_json("list", "--json")
+        self.assertEqual(code, 0)
+        expected = [
+            {"name": "beans", "qty": 1, "unit": None, "expires": None, "min": None},
+            {"name": "rice", "qty": 2, "unit": "kg", "expires": "2027-01-01", "min": 1},
+        ]
+        data = json.loads(text)
+        self.assertEqual(data, expected)
+        self.assertEqual(text, json.dumps(data))
+
+    def test_list_json_empty_pantry_prints_exactly_empty_array(self):
+        code, text = self.run_cli_json("list", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "[]")
+
+    def test_shopping_json_prints_array_sorted_by_name_including_used_up(self):
+        self.run_cli("add", "rice", "1")
+        self.run_cli("min", "rice", "2")
+        self.run_cli("add", "beans", "1", "--unit", "kg")
+        self.run_cli("min", "beans", "3")
+        self.run_cli("min", "eggs", "1")
+        code, text = self.run_cli_json("shopping", "--json")
+        self.assertEqual(code, 0)
+        expected = [
+            {"name": "beans", "qty": 1, "min": 3, "needed": 2, "unit": "kg"},
+            {"name": "eggs", "qty": 0, "min": 1, "needed": 1, "unit": None},
+            {"name": "rice", "qty": 1, "min": 2, "needed": 1, "unit": None},
+        ]
+        data = json.loads(text)
+        self.assertEqual(data, expected)
+        self.assertEqual(text, json.dumps(data))
+
+    def test_shopping_json_empty_pantry_prints_exactly_empty_array(self):
+        code, text = self.run_cli_json("shopping", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "[]")
+
+    def test_expiring_json_prints_array_sorted_by_expiry_then_name(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-12-25"}):
+            self.run_cli("add", "rice", "1", "--expires", "2026-12-25")
+            self.run_cli("add", "beans", "2", "--expires", "2026-12-26")
+            self.run_cli("add", "milk", "1", "--unit", "l", "--expires", "2026-12-26")
+            self.run_cli("add", "fish", "1", "--expires", "2026-12-24")
+            self.run_cli("add", "pasta", "1")
+            code, text = self.run_cli_json("expiring", "--days", "2", "--json")
+        self.assertEqual(code, 0)
+        expected = [
+            {"name": "rice", "qty": 1, "unit": None, "expires": "2026-12-25"},
+            {"name": "beans", "qty": 2, "unit": None, "expires": "2026-12-26"},
+            {"name": "milk", "qty": 1, "unit": "l", "expires": "2026-12-26"},
+        ]
+        data = json.loads(text)
+        self.assertEqual(data, expected)
+        self.assertEqual(text, json.dumps(data))
+
+    def test_expiring_json_empty_view_prints_exactly_empty_array(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-12-25"}):
+            code, text = self.run_cli_json("expiring", "--days", "5", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "[]")
+
+    def test_json_option_only_on_list_shopping_and_expiring(self):
+        for argv in (["add", "rice", "1", "--json"], ["use", "rice", "1", "--json"],
+                     ["min", "rice", "1", "--json"]):
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli(*argv)
+            self.assertEqual(caught.exception.code, 2)
 
 
 if __name__ == "__main__":
