@@ -209,5 +209,91 @@ class PantryTest(unittest.TestCase):
                          {"rice": {"qty": 2, "unit": None, "expires": None, "min": 1}})
 
 
+    def test_shopping_lists_items_below_minimum_sorted_by_name(self):
+        self.run_cli("add", "rice", "1")
+        self.run_cli("min", "rice", "2")
+        self.run_cli("add", "beans", "5")
+        self.run_cli("min", "beans", "3")
+        self.run_cli("add", "milk", "2", "--unit", "l")
+        self.run_cli("min", "milk", "1")
+        self.run_cli("use", "milk", "2")
+        before = store.load(self.path)
+        code, text = self.run_cli("shopping")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            text,
+            "milk  need 1 l (have 0, min 1 l)\n"
+            "rice  need 1 (have 1, min 2)\n",
+        )
+        self.assertEqual(store.load(self.path), before)
+
+    def test_shopping_prints_nothing_to_buy_when_nothing_below_minimum(self):
+        self.run_cli("add", "rice", "5")
+        self.run_cli("min", "rice", "2")
+        code, text = self.run_cli("shopping")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "Nothing to buy.\n")
+
+    def test_shopping_prints_nothing_to_buy_on_empty_pantry(self):
+        code, text = self.run_cli("shopping")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "Nothing to buy.\n")
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_expiring_lists_items_from_today_through_days(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-12-25"}):
+            self.run_cli("add", "rice", "1", "--expires", "2026-12-25")
+            self.run_cli("add", "beans", "2", "--expires", "2026-12-26")
+            self.run_cli("add", "milk", "1", "--expires", "2026-12-30")
+            self.run_cli("add", "fish", "1", "--expires", "2026-12-24")
+            self.run_cli("add", "pasta", "1")
+            before = store.load(self.path)
+            code, text = self.run_cli("expiring", "--days", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            text,
+            "rice  1  expires 2026-12-25\n"
+            "beans  2  expires 2026-12-26\n",
+        )
+        self.assertEqual(store.load(self.path), before)
+
+    def test_expiring_days_zero_lists_only_items_expiring_today(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-12-25"}):
+            self.run_cli("add", "zebra", "1", "--expires", "2026-12-25")
+            self.run_cli("add", "apple", "2", "--expires", "2026-12-25")
+            self.run_cli("add", "cheese", "1", "--unit", "g", "--expires", "2026-12-25")
+            self.run_cli("add", "beans", "1", "--expires", "2026-12-26")
+            code, text = self.run_cli("expiring", "--days", "0")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            text,
+            "apple  2  expires 2026-12-25\n"
+            "cheese  1 g  expires 2026-12-25\n"
+            "zebra  1  expires 2026-12-25\n",
+        )
+
+    def test_expiring_rejects_missing_negative_or_non_integer_days(self):
+        for argv in (["expiring"], ["expiring", "--days"], ["expiring", "--days", "-1"],
+                     ["expiring", "--days", "x"], ["expiring", "--days", "1.5"]):
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli(*argv)
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_expiring_prints_nothing_expiring_when_nothing_matches(self):
+        self.run_cli("add", "rice", "1")
+        code, text = self.run_cli("expiring", "--days", "5")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "Nothing expiring.\n")
+
+    def test_expiring_excludes_used_up_items(self):
+        with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-12-25"}):
+            self.run_cli("add", "fish", "2", "--expires", "2026-12-26")
+            self.run_cli("min", "fish", "1")
+            self.run_cli("use", "fish", "2")
+            code, text = self.run_cli("expiring", "--days", "5")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "Nothing expiring.\n")
+
+
 if __name__ == "__main__":
     unittest.main()

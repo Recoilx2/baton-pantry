@@ -78,3 +78,33 @@ def clear_min(items, name):
         items[name].pop("min", None)
         if items[name]["qty"] <= 0:
             del items[name]
+
+
+def below_minimum(items):
+    """The items whose quantity is below their minimum, sorted by name,
+    each with its need (minimum minus quantity)."""
+    rows = []
+    for name in sorted(items):
+        item = items[name]
+        minimum = item.get("min")
+        if minimum is not None and item["qty"] < minimum:
+            rows.append((name, item, minimum - item["qty"]))
+    return rows
+
+
+def expiring(items, days):
+    """The items with quantity above zero whose expiry date is from today
+    through today + days inclusive, sorted by expiry date then name."""
+    today_date = today()
+    today_text = today_date.isoformat()
+    limit = (today_date + datetime.timedelta(days=days)).isoformat()
+    rows = []
+    for name in sorted(items):
+        item = items[name]
+        expires = item.get("expires")
+        if item["qty"] <= 0 or not expires:
+            continue
+        if today_text <= expires <= limit:
+            rows.append((name, item))
+    rows.sort(key=lambda row: (row[1]["expires"], row[0]))
+    return rows
