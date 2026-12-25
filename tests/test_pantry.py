@@ -70,6 +70,45 @@ class PantryTest(unittest.TestCase):
                 self.run_cli(*argv)
             self.assertEqual(caught.exception.code, 2)
 
+    def test_use_subtracts_quantity(self):
+        self.run_cli("add", "rice", "2.5")
+        code, text = self.run_cli("use", "rice", "0.5")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "used 0.5 rice\n")
+        code, text = self.run_cli("list")
+        self.assertIn("rice  2", text)
+        self.assertEqual(store.load(self.path), {"rice": {"qty": 2, "unit": None, "expires": None}})
+
+    def test_use_last_of_item_removes_it_from_list_and_store(self):
+        self.run_cli("add", "rice", "2")
+        code, text = self.run_cli("use", "rice", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "used 2 rice\n")
+        code, text = self.run_cli("list")
+        self.assertIn("empty", text)
+        self.assertEqual(store.load(self.path), {})
+
+    def test_use_unknown_item_exits_2_and_leaves_store_unchanged(self):
+        with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()) as err:
+            self.run_cli("use", "ghost", "1")
+        self.assertEqual(caught.exception.code, 2)
+        self.assertTrue(err.getvalue())
+        self.assertEqual(store.load(self.path), {})
+
+    def test_use_more_than_on_hand_exits_2_and_leaves_store_unchanged(self):
+        self.run_cli("add", "rice", "1")
+        with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()) as err:
+            self.run_cli("use", "rice", "2")
+        self.assertEqual(caught.exception.code, 2)
+        self.assertTrue(err.getvalue())
+        self.assertEqual(store.load(self.path), {"rice": {"qty": 1, "unit": None, "expires": None}})
+
+    def test_use_rejects_zero_negative_and_non_numeric_quantity(self):
+        for argv in (["use", "rice", "0"], ["use", "rice", "-1"], ["use", "rice", "x"]):
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli(*argv)
+            self.assertEqual(caught.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
