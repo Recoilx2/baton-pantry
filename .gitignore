@@ -1,3 +1,19 @@
 __pycache__/
 *.pyc
 .pantry.json
+
+# Agent scratch (baton)
+.work/
+
+# Playwright MCP snapshots (baton)
+.playwright-mcp/
+
+# Env files hold secrets (baton)
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Machine-local Claude Code settings (baton)
+.claude/settings.local.json
