@@ -68,3 +68,5 @@ line per harness, what the setup session checked from inside the harness's shell
 
 <!-- Rules that apply only to this project, each naming the incident that
 caused it. General rules go to the master copy instead. -->
+
+- CLI-seam tests must turn unexpected argument rejection into an assertion failure (catch `SystemExit` and call `self.fail`, as `run_cli_json` in `tests/test_pantry.py` does). A red run for a new subcommand whose output ends in `argparse: invalid choice` (or another argparse rejection of that subcommand) is a valid red proof, not an inconclusive error. Incident: tickets #4-#6 added CLI tests before the new subcommands existed, so argparse exited with `SystemExit` before any assertion, and the batch report miscalled the #5 and #6 red proofs inconclusive; #7 later added `run_cli_json`.
