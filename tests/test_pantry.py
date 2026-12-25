@@ -109,6 +109,105 @@ class PantryTest(unittest.TestCase):
                 self.run_cli(*argv)
             self.assertEqual(caught.exception.code, 2)
 
+    def test_min_sets_minimum_and_creates_zero_quantity_item(self):
+        code, text = self.run_cli("min", "rice", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "minimum 2 rice\n")
+        self.assertEqual(store.load(self.path),
+                         {"rice": {"qty": 0, "unit": None, "expires": None, "min": 2}})
+        code, text = self.run_cli("min", "rice", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "minimum 3 rice\n")
+        self.assertEqual(store.load(self.path),
+                         {"rice": {"qty": 0, "unit": None, "expires": None, "min": 3}})
+        code, text = self.run_cli("list")
+        self.assertIn("empty", text)
+
+    def test_min_updates_minimum_of_item_with_quantity(self):
+        self.run_cli("add", "rice", "5")
+        code, text = self.run_cli("min", "rice", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "minimum 3 rice\n")
+        self.assertEqual(store.load(self.path),
+                         {"rice": {"qty": 5, "unit": None, "expires": None, "min": 3}})
+
+    def test_min_zero_clears_minimum_and_drops_zero_quantity_item(self):
+        self.run_cli("min", "rice", "2")
+        code, text = self.run_cli("min", "rice", "0")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "cleared minimum rice\n")
+        self.assertEqual(store.load(self.path), {})
+
+    def test_min_zero_keeps_item_with_positive_quantity(self):
+        self.run_cli("add", "rice", "5")
+        self.run_cli("min", "rice", "2")
+        code, text = self.run_cli("min", "rice", "0")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "cleared minimum rice\n")
+        self.assertEqual(store.load(self.path),
+                         {"rice": {"qty": 5, "unit": None, "expires": None}})
+
+    def test_min_rejects_negative_and_non_numeric_quantity(self):
+        self.run_cli("add", "rice", "1")
+        before = store.load(self.path)
+        for argv in (["min", "rice", "-1"], ["min", "rice", "x"]):
+            with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+                self.run_cli(*argv)
+            self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(store.load(self.path), before)
+
+    def test_use_to_zero_hides_used_up_item_with_minimum(self):
+        self.run_cli("add", "rice", "2")
+        self.run_cli("min", "rice", "1")
+        code, text = self.run_cli("use", "rice", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "used 2 rice\n")
+        self.assertEqual(store.load(self.path),
+                         {"rice": {"qty": 0, "unit": None, "expires": None, "min": 1}})
+        code, text = self.run_cli("list")
+        self.assertIn("empty", text)
+
+    def test_use_to_zero_drops_item_without_minimum(self):
+        self.run_cli("add", "rice", "2")
+        code, text = self.run_cli("use", "rice", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "used 2 rice\n")
+        self.assertEqual(store.load(self.path), {})
+        code, text = self.run_cli("list")
+        self.assertIn("empty", text)
+
+    def test_add_revives_used_up_item_with_details_intact(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg", "--expires", "2027-01-01")
+        self.run_cli("min", "rice", "1")
+        self.run_cli("use", "rice", "2")
+        code, text = self.run_cli("add", "rice", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "added 3 rice\n")
+        self.assertEqual(store.load(self.path),
+                         {"rice": {"qty": 3, "unit": "kg", "expires": "2027-01-01", "min": 1}})
+        code, text = self.run_cli("list")
+        self.assertIn("rice  3 kg  expires 2027-01-01", text)
+
+    def test_add_to_used_up_item_honours_new_unit_and_date(self):
+        self.run_cli("add", "rice", "2", "--unit", "kg")
+        self.run_cli("min", "rice", "1")
+        self.run_cli("use", "rice", "2")
+        code, text = self.run_cli("add", "rice", "1", "--unit", "g", "--expires", "2028-01-01")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "added 1 rice\n")
+        self.assertEqual(store.load(self.path),
+                         {"rice": {"qty": 1, "unit": "g", "expires": "2028-01-01", "min": 1}})
+
+    def test_pantry_file_without_minimum_loads_without_minimum(self):
+        store.save(self.path, {"rice": {"qty": 2, "unit": None, "expires": None}})
+        self.assertEqual(store.load(self.path),
+                         {"rice": {"qty": 2, "unit": None, "expires": None}})
+        code, text = self.run_cli("min", "rice", "1")
+        self.assertEqual(code, 0)
+        self.assertEqual(text, "minimum 1 rice\n")
+        self.assertEqual(store.load(self.path),
+                         {"rice": {"qty": 2, "unit": None, "expires": None, "min": 1}})
+
 
 if __name__ == "__main__":
     unittest.main()

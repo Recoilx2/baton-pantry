@@ -1,4 +1,5 @@
-"""Reads and writes the pantry file: a JSON object of {name: {qty, unit, expires}}."""
+"""Reads and writes the pantry file: a JSON object of {name: {qty, unit, expires, min?}}.
+`min` is the item's optional minimum; absence means no minimum."""
 import datetime
 import json
 import os
@@ -45,14 +46,35 @@ def add(items, name, qty, unit=None, expires=None):
 
 def use(items, name, qty):
     """Subtract qty from the item's quantity. An item whose quantity reaches
-    zero is dropped from the pantry. Raises ValueError for an unknown item
-    or a qty above the current quantity, before anything changes."""
+    zero is dropped from the pantry, unless it has a minimum: then it stays
+    stored as a used-up item (quantity zero, minimum kept) and only leaves
+    the pantry list. Raises ValueError for an unknown item or a qty above
+    the current quantity, before anything changes."""
     if name not in items:
         raise ValueError("unknown item: %s" % name)
     item = items[name]
     if qty > item["qty"]:
         raise ValueError("cannot use %g of %s: have %g" % (qty, name, item["qty"]))
     item["qty"] = item["qty"] - qty
-    if item["qty"] <= 0:
+    if item["qty"] <= 0 and item.get("min") is None:
         del items[name]
     return item
+
+
+def set_min(items, name, qty):
+    """Set the item's minimum to qty. A missing item is created at quantity
+    zero. The minimum uses the item's unit; there is no unit conversion."""
+    if name not in items:
+        items[name] = {"qty": 0.0, "unit": None, "expires": None, "min": qty}
+    else:
+        items[name]["min"] = qty
+    return items[name]
+
+
+def clear_min(items, name):
+    """Clear the item's minimum. The item is dropped if its quantity is also
+    zero; an item with quantity above zero stays with no minimum."""
+    if name in items:
+        items[name].pop("min", None)
+        if items[name]["qty"] <= 0:
+            del items[name]
