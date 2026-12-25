@@ -1,3 +1,6 @@
+import json
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -62,18 +65,36 @@ class TidyTest(unittest.TestCase):
                 mock.patch.object(tidy, "pr_states", return_value={}):
             return tidy.tidy_worktrees(ctx, dry)
 
+    def run_cli_tidy(self, prs, issues, *extra):
+        fakebin = self.base / "bin"
+        fakebin.mkdir(exist_ok=True)
+        prs_file = self.base / "prs.json"
+        prs_file.write_text(json.dumps(prs))
+        issues_file = self.base / "issues.json"
+        issues_file.write_text(json.dumps(issues))
+        (fakebin / "gh").write_text(
+            "#!/bin/sh\n"
+            f'case "$*" in *"issue view"*) cat {shlex.quote(str(issues_file))} ;; '
+            f"*) cat {shlex.quote(str(prs_file))} ;; esac\n")
+        (fakebin / "gh").chmod(0o755)
+        docs = self.main / "docs" / "agents"
+        docs.mkdir(parents=True, exist_ok=True)
+        (docs / "labels.json").write_text("{}")
+        (docs / "project.json").write_text(json.dumps({"main_branch": "main", "verify_command": "true"}))
+        env = {**os.environ, "PATH": f"{fakebin}{os.pathsep}{os.environ.get('PATH', '')}", "BATON_MIRROR": "0"}
+        return subprocess.run([sys.executable, str(ROOT / "tools" / "agents" / "ticket.py"), "tidy", *extra],
+                              cwd=self.main, text=True, capture_output=True, env=env)
+
     def test_merged_worktree_moves_work_scratch_and_removes(self):
         wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")
         head = git(wt, "rev-parse", "HEAD")
         (wt / ".work" / "paid-runs").mkdir(parents=True)
-        (wt / ".work" / "tickets" / "5").mkdir(parents=True)
         (wt / ".work" / "jobs").mkdir(parents=True)
         (wt / ".work" / "handoff-5.md").write_text("handoff notes")
         (wt / ".work" / "probe.py").write_text("print('probe')")
         (wt / ".work" / "paid-runs" / "5.log").write_text("paid log")
         (wt / ".work" / "jobs" / "verify.log").write_text("job log")
-        (wt / ".work" / "tickets" / "5" / "note.md").write_text("ticket scratch")
-        ctx = FakeCtx(self.main, {5: {"state": "CLOSED", "stateReason": "COMPLETED"}})
+        ctx = FakeCtx(self.main, {5: {"state": "OPEN", "stateReason": ""}})
         merged = {"ticket/5-notes": {head}}
 
         removed, skipped, lines, _ = self.tidy(ctx, merged, dry=True)
@@ -91,8 +112,34 @@ class TidyTest(unittest.TestCase):
         self.assertEqual((self.main / ".work" / "probe.py").read_text(), "print('probe')")
         self.assertEqual((self.main / ".work" / "paid-runs" / "5.log").read_text(), "paid log")
         self.assertFalse((self.main / ".work" / "jobs" / "verify.log").exists())
-        self.assertFalse((self.main / ".work" / "tickets" / "5" / "note.md").exists())
         self.assertTrue(git(self.main, "branch", "--list", "ticket/5-notes"))
+
+    def test_closed_ticket_worktree_deletes_work_scratch(self):
+        wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")
+        head = git(wt, "rev-parse", "HEAD")
+        (wt / ".work" / "tickets" / "5").mkdir(parents=True)
+        (wt / ".work" / "paid-runs").mkdir(parents=True)
+        (wt / ".work" / "handoff-5.md").write_text("handoff notes")
+        (wt / ".work" / "pr-body-5.md").write_text("new notes")
+        (wt / ".work" / "tickets" / "5" / "note.md").write_text("ticket scratch")
+        (wt / ".work" / "paid-runs" / "5.log").write_text("paid log")
+        (self.main / ".work").mkdir()
+        (self.main / ".work" / "pr-body-5.md").write_text("old notes")
+        ctx = FakeCtx(self.main, {5: {"state": "CLOSED", "stateReason": "COMPLETED"}})
+        merged = {"ticket/5-notes": {head}}
+
+        removed, skipped, lines, _ = self.tidy(ctx, merged, dry=True)
+        self.assertEqual([Path(p).resolve() for p in removed], [wt.resolve()])
+        self.assertEqual(skipped, [])
+
+        removed, skipped, lines, _ = self.tidy(ctx, merged, dry=False)
+        self.assertEqual([Path(p).resolve() for p in removed], [wt.resolve()])
+        self.assertEqual(skipped, [])
+        self.assertFalse(wt.exists())
+        self.assertFalse((self.main / ".work" / "handoff-5.md").exists())
+        self.assertEqual((self.main / ".work" / "pr-body-5.md").read_text(), "old notes")
+        self.assertEqual((self.main / ".work" / "paid-runs" / "5.log").read_text(), "paid log")
+        self.assertFalse((self.main / ".work" / "tickets" / "5" / "note.md").exists())
 
     def test_merged_worktree_skips_when_work_scratch_clashes_in_main(self):
         wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")
@@ -102,11 +149,17 @@ class TidyTest(unittest.TestCase):
         (self.main / ".work").mkdir()
         (self.main / ".work" / "handoff-5.md").write_text("old notes")
         ctx = FakeCtx(self.main)
+        merged = {"ticket/5-notes": {head}}
 
-        removed, skipped, lines, _ = self.tidy(ctx, {"ticket/5-notes": {head}}, dry=False)
+        removed, skipped, lines, _ = self.tidy(ctx, merged, dry=True)
         self.assertEqual(removed, [])
         self.assertEqual([Path(p).resolve() for p in skipped], [wt.resolve()])
-        self.assertTrue(any("handoff-5.md" in line for line in lines))
+        self.assertTrue(any("already in the main worktree: handoff-5.md" in line for line in lines))
+
+        removed, skipped, lines, _ = self.tidy(ctx, merged, dry=False)
+        self.assertEqual(removed, [])
+        self.assertEqual([Path(p).resolve() for p in skipped], [wt.resolve()])
+        self.assertTrue(any("already in the main worktree: handoff-5.md" in line for line in lines))
         self.assertTrue(wt.exists())
         self.assertEqual((wt / ".work" / "handoff-5.md").read_text(), "new notes")
         self.assertEqual((self.main / ".work" / "handoff-5.md").read_text(), "old notes")
@@ -156,6 +209,35 @@ class TidyTest(unittest.TestCase):
         self.assertEqual([Path(p).resolve() for p in removed], [wt.resolve()])
         self.assertEqual(skipped, [])
         self.assertFalse(wt.exists())
+
+    def test_detached_work_worktree_with_unique_commit_is_skipped(self):
+        wt = self.add_worktree(self.main / ".work" / "review-13")
+        (wt / "unique.txt").write_text("unique\n")
+        git(wt, "add", "unique.txt")
+        git(wt, "commit", "-q", "-m", "unique commit")
+        ctx = FakeCtx(self.main)
+
+        removed, skipped, lines, _ = self.tidy(ctx, {}, dry=False)
+        self.assertEqual(removed, [])
+        self.assertEqual([Path(p).resolve() for p in skipped], [wt.resolve()])
+        self.assertTrue(any("not reachable" in line for line in lines))
+        self.assertTrue(wt.exists())
+        self.assertEqual((wt / "unique.txt").read_text(), "unique\n")
+
+    def test_cli_tidy_dry_run_reports_merged_worktree_removable(self):
+        wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")
+        head = git(wt, "rev-parse", "HEAD")
+        (wt / ".work").mkdir()
+        (wt / ".work" / "handoff-5.md").write_text("notes")
+        prs = [{"headRefName": "ticket/5-notes", "headRefOid": head, "state": "MERGED"}]
+        issues = {"number": 5, "state": "OPEN", "stateReason": "", "body": "", "comments": [], "labels": []}
+
+        res = self.run_cli_tidy(prs, issues, "--dry-run")
+        self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
+        self.assertIn(f"would remove {wt}", res.stdout)
+        self.assertNotIn(f"skipped {wt}", res.stdout)
+        self.assertTrue(wt.exists())
+        self.assertFalse((self.main / ".work" / "handoff-5.md").exists())
 
     def test_dirty_detached_work_worktree_is_skipped(self):
         wt = self.add_worktree(self.main / ".work" / "ship-3")
