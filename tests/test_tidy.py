@@ -114,6 +114,24 @@ class TidyTest(unittest.TestCase):
         self.assertFalse((self.main / ".work" / "jobs" / "verify.log").exists())
         self.assertTrue(git(self.main, "branch", "--list", "ticket/5-notes"))
 
+    def test_open_ticket_merged_worktree_moves_ticket_scratch(self):
+        wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")
+        head = git(wt, "rev-parse", "HEAD")
+        (wt / ".work" / "tickets" / "5").mkdir(parents=True)
+        (wt / ".work" / "tickets" / "5" / "draft.md").write_text("draft")
+        ctx = FakeCtx(self.main, {5: {"state": "OPEN", "stateReason": ""}})
+        merged = {"ticket/5-notes": {head}}
+
+        removed, skipped, lines, _ = self.tidy(ctx, merged, dry=True)
+        self.assertEqual([Path(p).resolve() for p in removed], [wt.resolve()])
+        self.assertEqual(skipped, [])
+
+        removed, skipped, lines, _ = self.tidy(ctx, merged, dry=False)
+        self.assertEqual([Path(p).resolve() for p in removed], [wt.resolve()])
+        self.assertEqual(skipped, [])
+        self.assertFalse(wt.exists())
+        self.assertEqual((self.main / ".work" / "tickets" / "5" / "draft.md").read_text(), "draft")
+
     def test_closed_ticket_worktree_deletes_work_scratch(self):
         wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")
         head = git(wt, "rev-parse", "HEAD")
@@ -154,15 +172,55 @@ class TidyTest(unittest.TestCase):
         removed, skipped, lines, _ = self.tidy(ctx, merged, dry=True)
         self.assertEqual(removed, [])
         self.assertEqual([Path(p).resolve() for p in skipped], [wt.resolve()])
-        self.assertTrue(any("already in the main worktree: handoff-5.md" in line for line in lines))
+        self.assertTrue(any("already in the main worktree: .work/handoff-5.md" in line for line in lines))
 
         removed, skipped, lines, _ = self.tidy(ctx, merged, dry=False)
         self.assertEqual(removed, [])
         self.assertEqual([Path(p).resolve() for p in skipped], [wt.resolve()])
-        self.assertTrue(any("already in the main worktree: handoff-5.md" in line for line in lines))
+        self.assertTrue(any("already in the main worktree: .work/handoff-5.md" in line for line in lines))
         self.assertTrue(wt.exists())
         self.assertEqual((wt / ".work" / "handoff-5.md").read_text(), "new notes")
         self.assertEqual((self.main / ".work" / "handoff-5.md").read_text(), "old notes")
+
+    def test_merged_worktree_clash_reports_the_full_relative_path(self):
+        wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")
+        head = git(wt, "rev-parse", "HEAD")
+        (wt / ".work" / "tickets" / "5").mkdir(parents=True)
+        (wt / ".work" / "tickets" / "5" / "notes.md").write_text("new notes")
+        (self.main / ".work" / "tickets" / "5").mkdir(parents=True)
+        (self.main / ".work" / "tickets" / "5" / "notes.md").write_text("old notes")
+        ctx = FakeCtx(self.main)
+        merged = {"ticket/5-notes": {head}}
+
+        removed, skipped, lines, _ = self.tidy(ctx, merged, dry=True)
+        self.assertEqual(removed, [])
+        self.assertTrue(any("already in the main worktree: .work/tickets/5/notes.md" in line for line in lines))
+
+    def test_partial_move_failure_reports_full_relative_paths(self):
+        wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")
+        head = git(wt, "rev-parse", "HEAD")
+        (wt / ".work" / "x").mkdir(parents=True)
+        (wt / ".work" / "y").mkdir(parents=True)
+        (wt / ".work" / "x" / "note.md").write_text("x")
+        (wt / ".work" / "y" / "note.md").write_text("y")
+        ctx = FakeCtx(self.main)
+        merged = {"ticket/5-notes": {head}}
+        real_move = tidy.shutil.move
+
+        def fail_second(src, dst):
+            if Path(src).parent.name == "y":
+                raise OSError("disk full")
+            return real_move(src, dst)
+
+        with mock.patch.object(tidy, "merged_pr_heads", return_value=merged), \
+                mock.patch.object(tidy, "pr_states", return_value={}), \
+                mock.patch.object(tidy.shutil, "move", side_effect=fail_second):
+            removed, skipped, lines, _ = tidy.tidy_worktrees(ctx, dry=False)
+        self.assertEqual(removed, [])
+        self.assertTrue(any("already moved to the main worktree: .work/x/note.md" in line for line in lines))
+        self.assertTrue(wt.exists())
+        self.assertEqual((self.main / ".work" / "x" / "note.md").read_text(), "x")
+        self.assertEqual((wt / ".work" / "y" / "note.md").read_text(), "y")
 
     def test_merged_worktree_with_untracked_file_outside_work_is_skipped(self):
         wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")
@@ -223,6 +281,26 @@ class TidyTest(unittest.TestCase):
         self.assertTrue(any("not reachable" in line for line in lines))
         self.assertTrue(wt.exists())
         self.assertEqual((wt / "unique.txt").read_text(), "unique\n")
+
+    def test_detached_work_worktree_with_commit_only_in_reflog_is_skipped(self):
+        wt = self.add_worktree(self.main / ".work" / "review-14")
+        (wt / "precious.txt").write_text("precious\n")
+        git(wt, "add", "precious.txt")
+        git(wt, "commit", "-q", "-m", "precious commit")
+        unique = git(wt, "rev-parse", "HEAD")
+        git(wt, "reset", "--hard", "main")
+        ctx = FakeCtx(self.main)
+
+        removed, skipped, lines, _ = self.tidy(ctx, {}, dry=True)
+        self.assertEqual(removed, [])
+        self.assertEqual([Path(p).resolve() for p in skipped], [wt.resolve()])
+        self.assertTrue(any("reflog" in line for line in lines))
+
+        removed, skipped, lines, _ = self.tidy(ctx, {}, dry=False)
+        self.assertEqual(removed, [])
+        self.assertEqual([Path(p).resolve() for p in skipped], [wt.resolve()])
+        self.assertTrue(wt.exists())
+        self.assertEqual(git(self.main, "cat-file", "-t", unique), "commit")
 
     def test_cli_tidy_dry_run_reports_merged_worktree_removable(self):
         wt = self.add_worktree(self.base / "worktrees" / "ticket-5-notes", branch="ticket/5-notes")

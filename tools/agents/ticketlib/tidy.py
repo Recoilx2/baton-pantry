@@ -154,7 +154,7 @@ def leftovers(ctx, wt: str, main: str, branch: str | None = None) -> dict | str:
         parts = rel.split("/")
         m = re.fullmatch(r"\d+", parts[2]) if parts[:2] == [".work", "tickets"] and len(parts) > 3 else None
         if m:
-            (delete if state_of(int(parts[2])) == "CLOSED" else keep).append(rel)
+            (delete if state_of(int(parts[2])) == "CLOSED" else move).append(rel)
         elif parts[:2] == [".work", "jobs"] or rel.endswith((".pyc", ".pyo")):
             delete.append(rel)
         elif parts[:2] == [".work", "paid-runs"]:
@@ -186,6 +186,7 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str], lis
     """(removed, skipped, detail lines, what waits on the owner). Never --force on a worktree with files, never the current worktree."""
     ctx.r.run(["git", "fetch", "--quiet", "origin"], check=False)
     rows = worktrees(ctx)
+    main_root = Path(rows[0]["path"])
     code, top = _git(ctx, "rev-parse", "--show-toplevel")
     here = Path(top.strip()).resolve() if code == 0 and top.strip() else Path(ctx.root).resolve()
     pr_heads, states = merged_pr_heads(ctx), pr_states(ctx)
@@ -235,6 +236,15 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str], lis
                 if not reachable:
                     skip(row, "detached HEAD is not reachable from any ref (may hold a unique commit)")
                     continue
+                code, out = _git(ctx, "-C", row["path"], "reflog", "show", "--format=%H", "HEAD")
+                if code:
+                    skip(row, f"unreadable HEAD reflog: {out.strip()}")
+                    continue
+                entries = out.split()
+                if len(entries) > 1:
+                    skip(row, f"HEAD reflog holds {len(entries)} entries, more than its creation entry "
+                             "(may hold a commit nothing else keeps)")
+                    continue
                 why = "detached scratch worktree in .work"
                 label = why
             plan = leftovers(ctx, row["path"], rows[0]["path"], row["branch"])
@@ -243,7 +253,7 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str], lis
                 continue
             clash = [dst for _, dst in plan["move"] if dst.exists()]
             if clash:
-                skip(row, f"already in the main worktree: {clash[0].name}")
+                skip(row, f"already in the main worktree: {clash[0].relative_to(main_root)}")
                 continue
             if dry:
                 removed.append(row["path"])
@@ -254,7 +264,7 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str], lis
                     for src, dst in plan["move"]:
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.move(str(src), str(dst))
-                        moved.append(dst.name)
+                        moved.append(str(dst.relative_to(main_root)))
                     for f in plan["delete"]:
                         f.unlink(missing_ok=True)
                 except OSError as e:
