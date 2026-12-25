@@ -2,7 +2,7 @@
   "main_branch": "main",
   "verify_command": "python3 -m unittest discover -s tests",
   "install_command": "",
-  "setup_complete": null,
+  "setup_complete": "8.96",
   "setup_mode": "existing",
   "evidence_dir": null,
   "paid_run_switch": "PAID_RUN",
