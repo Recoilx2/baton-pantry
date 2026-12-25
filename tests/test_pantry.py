@@ -247,6 +247,7 @@ class PantryTest(unittest.TestCase):
             self.run_cli("add", "milk", "1", "--expires", "2026-12-30")
             self.run_cli("add", "fish", "1", "--expires", "2026-12-24")
             self.run_cli("add", "pasta", "1")
+            before = store.load(self.path)
             code, text = self.run_cli("expiring", "--days", "2")
         self.assertEqual(code, 0)
         self.assertEqual(
@@ -254,17 +255,20 @@ class PantryTest(unittest.TestCase):
             "rice  1  expires 2026-12-25\n"
             "beans  2  expires 2026-12-26\n",
         )
+        self.assertEqual(store.load(self.path), before)
 
     def test_expiring_days_zero_lists_only_items_expiring_today(self):
         with mock.patch.dict(os.environ, {"PANTRY_TODAY": "2026-12-25"}):
             self.run_cli("add", "zebra", "1", "--expires", "2026-12-25")
             self.run_cli("add", "apple", "2", "--expires", "2026-12-25")
+            self.run_cli("add", "cheese", "1", "--unit", "g", "--expires", "2026-12-25")
             self.run_cli("add", "beans", "1", "--expires", "2026-12-26")
             code, text = self.run_cli("expiring", "--days", "0")
         self.assertEqual(code, 0)
         self.assertEqual(
             text,
             "apple  2  expires 2026-12-25\n"
+            "cheese  1 g  expires 2026-12-25\n"
             "zebra  1  expires 2026-12-25\n",
         )
 
