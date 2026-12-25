@@ -110,11 +110,12 @@ def _named(paths: list[str]) -> str:
     return ", ".join(paths[:SHOWN]) + (f" and {len(paths) - SHOWN} more" if len(paths) > SHOWN else "")
 
 
-def leftovers(ctx, wt: str, main: str) -> dict | str:
+def leftovers(ctx, wt: str, main: str, branch: str | None = None) -> dict | str:
     """What removing worktree `wt` would lose: {"move": [(src, dst)], "delete": [file]}, or the reason it
-    must stay. Tidy never deletes a file it can't recreate: only closed tickets' `.work/tickets/<n>/`,
-    `.work/jobs/` and bytecode are disposable; paid-run logs move to the main worktree; anything else
-    untracked or ignored (or a change to a tracked file) keeps the worktree."""
+    must stay. Tidy only deletes what is disposable: closed tickets' `.work/tickets/<n>/`, `.work/jobs/`,
+    bytecode, and the `.work/` scratch of a worktree whose own ticket is closed. Everything else under
+    `.work/` moves to the main worktree's `.work/` at the same path, so notes and paid-run logs are kept;
+    anything else untracked or ignored (or a change to a tracked file) keeps the worktree."""
     code, out = _git(ctx, "-C", wt, "ls-files", "-v", "-z")
     if code:
         return f"unreadable: {out.strip()}"
@@ -125,6 +126,17 @@ def leftovers(ctx, wt: str, main: str) -> dict | str:
     if code:
         return f"unreadable: {out.strip()}"
     fields, move, delete, keep, states = out.split("\0"), [], [], [], {}
+    ticket_match = re.match(r"ticket/(\d+)-", branch or "")
+    own = int(ticket_match.group(1)) if ticket_match else None
+
+    def state_of(n: int) -> str:
+        if n not in states:
+            try:
+                states[n] = (ctx.issue(n).get("state") or "").upper()
+            except ContractError:
+                states[n] = ""
+        return states[n]
+
     i = 0
     while i < len(fields):
         entry = fields[i]
@@ -142,29 +154,39 @@ def leftovers(ctx, wt: str, main: str) -> dict | str:
         parts = rel.split("/")
         m = re.fullmatch(r"\d+", parts[2]) if parts[:2] == [".work", "tickets"] and len(parts) > 3 else None
         if m:
-            n = int(parts[2])
-            if n not in states:
-                try:
-                    states[n] = (ctx.issue(n).get("state") or "").upper()
-                except ContractError:
-                    states[n] = ""
-            (delete if states[n] == "CLOSED" else keep).append(rel)
+            (delete if state_of(int(parts[2])) == "CLOSED" else move).append(rel)
         elif parts[:2] == [".work", "jobs"] or rel.endswith((".pyc", ".pyo")):
             delete.append(rel)
-        elif len(parts) == 3 and parts[:2] == [".work", "paid-runs"]:
+        elif parts[:2] == [".work", "paid-runs"]:
             move.append(rel)
+        elif parts[0] == ".work":
+            if own is not None and state_of(own) == "CLOSED":
+                delete.append(rel)
+            else:
+                move.append(rel)
         else:
             keep.append(rel)
     if keep:
         return f"untracked or ignored files it can't recreate: {_named(keep)}"
-    root, dest = Path(wt), Path(main) / ".work" / "paid-runs"
-    return {"move": [(root / r, dest / Path(r).name) for r in move], "delete": [root / r for r in delete]}
+    root, main_root = Path(wt), Path(main)
+    return {"move": [(root / r, main_root / r) for r in move], "delete": [root / r for r in delete]}
+
+
+def in_work_scratch(main: str, path: str) -> bool:
+    """Whether `path` is inside the main worktree's `.work/` folder: detached scratch worktrees there
+    (`review-*`, `ship-*`, `verify-*`) are pruned once clean."""
+    try:
+        Path(path).resolve().relative_to(Path(main).resolve() / ".work")
+        return True
+    except ValueError:
+        return False
 
 
 def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str], list[str]]:
     """(removed, skipped, detail lines, what waits on the owner). Never --force on a worktree with files, never the current worktree."""
     ctx.r.run(["git", "fetch", "--quiet", "origin"], check=False)
     rows = worktrees(ctx)
+    main_root = Path(rows[0]["path"])
     code, top = _git(ctx, "rev-parse", "--show-toplevel")
     here = Path(top.strip()).resolve() if code == 0 and top.strip() else Path(ctx.root).resolve()
     pr_heads, states = merged_pr_heads(ctx), pr_states(ctx)
@@ -189,34 +211,64 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str], lis
             else:
                 removed.append(row["path"])
                 lines.append(f"  removed {row['path']} (prunable: {row['prunable']}; branch {row['branch']} kept)")
-        elif not row["branch"]:
-            skip(row, "detached HEAD, no branch to judge")
         elif row["branch"] == ctx.main:
             skip(row, f"it holds {ctx.main}")
-        elif not (why := merged_reason(ctx, row, pr_heads) or abandoned_reason(ctx, row["branch"], states)):
-            continue                                       # unmerged work: left alone, not news
         else:
-            plan = leftovers(ctx, row["path"], rows[0]["path"])
-            if isinstance(plan, str):
-                skip(row, f"{plan} ({row['branch']}, {why})")
-            elif dry:
-                removed.append(row["path"])
-                lines.append(f"  would remove {row['path']} ({row['branch']}: {why})")
+            if row["branch"]:
+                if not (why := merged_reason(ctx, row, pr_heads) or abandoned_reason(ctx, row["branch"], states)):
+                    continue                                   # unmerged work: left alone, not news
+                label = f"{row['branch']}: {why}"
             else:
-                clash = [dst for _, dst in plan["move"] if dst.exists()]
-                if clash:
-                    skip(row, f"paid-run log already in the main worktree: {clash[0].name}")
+                if not in_work_scratch(rows[0]["path"], row["path"]):
+                    skip(row, "detached HEAD, no branch to judge")
                     continue
+                reachable = False
+                for args in (("branch", "-a", "--contains", row["head"]),
+                             ("tag", "--contains", row["head"])):
+                    code, out = _git(ctx, *args)
+                    if code:
+                        reachable = None
+                        skip(row, f"unreadable: {out.strip()}")
+                        break
+                    reachable = reachable or bool(out.strip())
+                if reachable is None:
+                    continue
+                if not reachable:
+                    skip(row, "detached HEAD is not reachable from any ref (may hold a unique commit)")
+                    continue
+                code, out = _git(ctx, "-C", row["path"], "reflog", "show", "--format=%H", "HEAD")
+                if code:
+                    skip(row, f"unreadable HEAD reflog: {out.strip()}")
+                    continue
+                entries = out.split()
+                if len(entries) > 1:
+                    skip(row, f"HEAD reflog holds {len(entries)} entries, more than its creation entry "
+                             "(may hold a commit nothing else keeps)")
+                    continue
+                why = "detached scratch worktree in .work"
+                label = why
+            plan = leftovers(ctx, row["path"], rows[0]["path"], row["branch"])
+            if isinstance(plan, str):
+                skip(row, f"{plan} ({label})")
+                continue
+            clash = [dst for _, dst in plan["move"] if dst.exists()]
+            if clash:
+                skip(row, f"already in the main worktree: {clash[0].relative_to(main_root)}")
+                continue
+            if dry:
+                removed.append(row["path"])
+                lines.append(f"  would remove {row['path']} ({label})")
+            else:
                 moved = []
                 try:
                     for src, dst in plan["move"]:
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.move(str(src), str(dst))
-                        moved.append(dst.name)
+                        moved.append(str(dst.relative_to(main_root)))
                     for f in plan["delete"]:
                         f.unlink(missing_ok=True)
                 except OSError as e:
-                    done = f"; paid-run logs already moved to the main worktree: {', '.join(moved)}" if moved else ""
+                    done = f"; files already moved to the main worktree: {', '.join(moved)}" if moved else ""
                     skip(row, f"clearing its files failed ({e}); kept{done}")
                     continue
                 code, out = _git(ctx, "worktree", "remove", row["path"])     # no --force
@@ -224,8 +276,8 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str], lis
                     skip(row, f"git refused: {out.strip()}")
                 else:
                     removed.append(row["path"])
-                    lines.append(f"  removed {row['path']} ({row['branch']}: {why})")
-                    if "not planned" in why:                   # git decides whether the unmerged branch may go
+                    lines.append(f"  removed {row['path']} ({label})")
+                    if row["branch"] and "not planned" in why:     # git decides whether the unmerged branch may go
                         code, out = _git(ctx, "branch", "-d", row["branch"])
                         lines.append(f"  deleted branch {row['branch']}" if code == 0 else
                                      f"  kept branch {row['branch']}: git won't delete it safely ({out.strip().splitlines()[0]})")
