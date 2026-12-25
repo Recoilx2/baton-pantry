@@ -34,12 +34,25 @@ def build_parser():
     add.add_argument("--unit")
     add.add_argument("--expires", type=date_arg, metavar="YYYY-MM-DD")
     sub.add_parser("list", help="list what is in the pantry")
+    use = sub.add_parser("use", help="use a quantity of an item")
+    use.add_argument("name")
+    use.add_argument("qty", type=positive)
     return parser
 
 
 def cmd_add(args, items, out):
     store.add(items, args.name, args.qty, args.unit, args.expires)
     out.write("added %g %s\n" % (args.qty, args.name))
+    return True
+
+
+def cmd_use(args, items, out):
+    try:
+        store.use(items, args.name, args.qty)
+    except ValueError as exc:
+        sys.stderr.write("%s\n" % exc)
+        raise SystemExit(2)
+    out.write("used %g %s\n" % (args.qty, args.name))
     return True
 
 
@@ -60,7 +73,7 @@ def cmd_list(args, items, out):
     return False
 
 
-COMMANDS = {"add": cmd_add, "list": cmd_list}
+COMMANDS = {"add": cmd_add, "list": cmd_list, "use": cmd_use}
 
 
 def main(argv=None, out=None):

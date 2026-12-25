@@ -41,3 +41,18 @@ def add(items, name, qty, unit=None, expires=None):
         item["expires"] = expires
     items[name] = item
     return item
+
+
+def use(items, name, qty):
+    """Subtract qty from the item's quantity. An item whose quantity reaches
+    zero is dropped from the pantry. Raises ValueError for an unknown item
+    or a qty above the current quantity, before anything changes."""
+    if name not in items:
+        raise ValueError("unknown item: %s" % name)
+    item = items[name]
+    if qty > item["qty"]:
+        raise ValueError("cannot use %g of %s: have %g" % (qty, name, item["qty"]))
+    item["qty"] = item["qty"] - qty
+    if item["qty"] <= 0:
+        del items[name]
+    return item
